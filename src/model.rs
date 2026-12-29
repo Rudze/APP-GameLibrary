@@ -51,7 +51,7 @@ impl Game {
     }
 }
 
-fn to_uri(s: &str) -> String {
+pub fn to_uri(s: &str) -> String {
     if s.starts_with("http://") || s.starts_with("https://") || s.starts_with("file://") {
         s.to_string()
     } else {

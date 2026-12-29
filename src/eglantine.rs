@@ -99,12 +99,19 @@ pub fn game_folders(config: &str, data: &Path) -> Vec<GameFolder> {
         .collect()
 }
 
-/// Eglantine user names, in the order used by `-u <index>`.
+pub struct Profile {
+    pub name: String,
+    /// Picture chosen in Eglantine.
+    pub picture: Option<PathBuf>,
+}
+
+/// Eglantine users, in the order used by `-u <index>`.
 /// File layout (yuzu ProfileManager): 0x10 bytes header, then 8 users of 0xC8 bytes
 /// (uuid 16, uuid2 16, timestamp 8, username 0x20, extra 0x80). Empty slots have a zero uuid.
-pub fn profiles(data: &Path) -> Vec<String> {
-    let file = data.join("nand/system/save/8000000000000010/su/avators/profiles.dat");
-    let Ok(bytes) = std::fs::read(file) else { return Vec::new() };
+/// The picture is next to it, named after the uuid: `cf1dda17-607e-1a93-48e1-cf923caadb57.jpg`.
+pub fn profiles(data: &Path) -> Vec<Profile> {
+    let dir = data.join("nand/system/save/8000000000000010/su/avators");
+    let Ok(bytes) = std::fs::read(dir.join("profiles.dat")) else { return Vec::new() };
     let mut out = Vec::new();
     for i in 0..8 {
         let start = 0x10 + i * 0xC8;
@@ -115,9 +122,16 @@ pub fn profiles(data: &Path) -> Vec<String> {
         let raw = &user[0x28..0x48];
         let end = raw.iter().position(|b| *b == 0).unwrap_or(raw.len());
         let name = String::from_utf8_lossy(&raw[..end]).trim().to_string();
-        out.push(if name.is_empty() { format!("Joueur {}", out.len() + 1) } else { name });
+        let name = if name.is_empty() { format!("Joueur {}", out.len() + 1) } else { name };
+        let picture = Some(dir.join(format!("{}.jpg", uuid(&user[..16])))).filter(|p| p.is_file());
+        out.push(Profile { name, picture });
     }
     out
+}
+
+fn uuid(bytes: &[u8]) -> String {
+    let hex: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
+    [&hex[..8], &hex[8..12], &hex[12..16], &hex[16..20], &hex[20..]].join("-")
 }
 
 /// Sets keys in an INI section (Qt format: `key\default=false` then `key=value`), keeping the rest.
@@ -238,6 +252,16 @@ mod tests {
         let f = dir.join("nand/system/save/8000000000000010/su/avators");
         std::fs::create_dir_all(&f).unwrap();
         std::fs::write(f.join("profiles.dat"), bytes).unwrap();
-        assert_eq!(profiles(&dir), vec!["Rudy", "Léa"]);
+        let picture = f.join("01000000-0000-0000-0000-000000000000.jpg");
+        std::fs::write(&picture, "").unwrap();
+        let mut data = std::fs::read(f.join("profiles.dat")).unwrap();
+        data[0x10 + 2 * 0xC8 + 15] = 0xAB;
+        std::fs::write(f.join("profiles.dat"), data).unwrap();
+        let got = profiles(&dir);
+        assert_eq!(got.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(), vec!["Rudy", "Léa"]);
+        assert_eq!(got[0].picture, Some(picture));
+        assert_eq!(got[1].picture, None);
+        let id = [0xcf, 0x1d, 0xda, 0x17, 0x60, 0x7e, 0x1a, 0x93, 0x48, 0xe1, 0xcf, 0x92, 0x3c, 0xaa, 0xdb, 0x57];
+        assert_eq!(uuid(&id), "cf1dda17-607e-1a93-48e1-cf923caadb57");
     }
 }

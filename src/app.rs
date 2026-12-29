@@ -1,7 +1,7 @@
 use crate::eglantine;
 use crate::gamepad::{Nav, Pad};
 use crate::launcher;
-use crate::model::{default_map, now, Game, Library, Source, SWITCH_BUTTONS};
+use crate::model::{default_map, now, to_uri, Game, Library, Source, SWITCH_BUTTONS};
 use crate::{riot, scan};
 use crate::system::{self, Power};
 use crate::theme::*;
@@ -67,7 +67,7 @@ impl Store {
 
 enum Modal {
     /// "Qui joue ?": Eglantine users before starting a game.
-    Profile { game: String, idx: usize, names: Vec<String> },
+    Profile { game: String, idx: usize, users: Vec<eglantine::Profile> },
     Details { game: String, idx: usize, name: String, cover: String },
     /// Waiting for a controller press to map a Switch button.
     Remap { key: String },
@@ -107,6 +107,7 @@ pub struct App {
     /// Set by the wake / unlock watcher.
     resumed: Arc<AtomicBool>,
     quit: bool,
+    ctx: egui::Context,
 }
 
 impl App {
@@ -132,6 +133,7 @@ impl App {
             form: ManualForm::default(),
             resumed,
             quit: false,
+            ctx: cc.egui_ctx.clone(),
         };
         // Debug views for screenshots (see debug_screenshot).
         match std::env::var("GAMELIB_DEBUG_VIEW").as_deref() {
@@ -143,8 +145,8 @@ impl App {
             Ok("power") => app.modal = Some(Modal::Power { idx: 0 }),
             Ok("profile") => {
                 if let Some(g) = app.lib.games.first() {
-                    let names = vec!["Rudy".into(), "Léa".into(), "Tom".into()];
-                    app.modal = Some(Modal::Profile { game: g.id.clone(), idx: 0, names });
+                    let users = ["Rudy", "Léa", "Tom"].map(|n| eglantine::Profile { name: n.into(), picture: None }).into();
+                    app.modal = Some(Modal::Profile { game: g.id.clone(), idx: 0, users });
                 }
             }
             _ => {}
@@ -207,23 +209,27 @@ impl App {
         self.lib.games.iter().position(|g| g.id == id)
     }
 
-    fn eglantine_profiles(&self) -> Vec<String> {
+    fn eglantine_profiles(&self) -> Vec<eglantine::Profile> {
         eglantine::profiles(&eglantine::dirs(&self.lib.eglantine.exe).data)
     }
 
     fn start(&mut self, id: String) {
         let Some(gi) = self.game_idx(&id) else { return };
         if matches!(self.lib.games[gi].source, Source::Eglantine { .. }) {
-            let names = self.eglantine_profiles();
-            if !names.is_empty() {
+            let users = self.eglantine_profiles();
+            if !users.is_empty() {
+                // The pictures may have been changed in Eglantine since the last time.
+                for p in users.iter().filter_map(|u| u.picture.as_ref()) {
+                    self.ctx.forget_image(&to_uri(&p.display().to_string()));
+                }
                 let idx = self
                     .lib
                     .eglantine
                     .last_profile
                     .as_ref()
-                    .and_then(|n| names.iter().position(|p| p == n))
+                    .and_then(|n| users.iter().position(|u| u.name == *n))
                     .unwrap_or(0);
-                self.modal = Some(Modal::Profile { game: id, idx, names });
+                self.modal = Some(Modal::Profile { game: id, idx, users });
                 return;
             }
         }
@@ -356,19 +362,19 @@ impl App {
 
     fn handle_modal(&mut self, modal: Modal, nav: Nav) -> Option<Modal> {
         match modal {
-            Modal::Profile { game, mut idx, names } => {
+            Modal::Profile { game, mut idx, users } => {
                 match nav {
                     Nav::Up | Nav::Left => idx = idx.saturating_sub(1),
-                    Nav::Down | Nav::Right => idx = (idx + 1).min(names.len().saturating_sub(1)),
+                    Nav::Down | Nav::Right => idx = (idx + 1).min(users.len().saturating_sub(1)),
                     Nav::Accept => {
-                        let user = names.get(idx).map(|n| (idx, n.clone()));
+                        let user = users.get(idx).map(|u| (idx, u.name.clone()));
                         self.launch(&game, user);
                         return None;
                     }
                     Nav::Back => return None,
                     _ => {}
                 }
-                Some(Modal::Profile { game, idx, names })
+                Some(Modal::Profile { game, idx, users })
             }
             Modal::Details { game, mut idx, name, cover } => {
                 match nav {
@@ -753,7 +759,7 @@ impl App {
             .order(egui::Order::Foreground)
             .frame(egui::Frame::window(&ctx.style()).fill(SURFACE).inner_margin(Margin::same(32.0)).rounding(24.0).stroke(Stroke::NONE))
             .show(ctx, |ui| match next.as_mut().unwrap() {
-                Modal::Profile { game, idx, names } => {
+                Modal::Profile { game, idx, users } => {
                     let gname = self.game_idx(game).map(|i| self.lib.games[i].name.clone()).unwrap_or_default();
                     ui.vertical_centered(|ui| {
                         ui.label(RichText::new("Qui joue ?").font(bold(32.0)).color(LABEL));
@@ -762,7 +768,10 @@ impl App {
                     ui.add_space(26.0);
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 26.0;
-                        for (i, name) in names.iter().enumerate() {
+                        let width = users.len() as f32 * 156.0 - 26.0;
+                        ui.add_space(((ui.available_width() - width) / 2.0).max(0.0));
+                        for (i, user) in users.iter().enumerate() {
+                            let name = &user.name;
                             let (rect, resp) = ui.allocate_exact_size(Vec2::new(130.0, 170.0), Sense::click());
                             let sel = i == *idx;
                             let t = ui.ctx().animate_bool_with_time(egui::Id::new(("prof", i)), sel, 0.16);
@@ -778,13 +787,19 @@ impl App {
                                 };
                                 ui.painter().add(glow.as_shape(Rect::from_center_size(c, Vec2::splat(rad * 2.0)), rad));
                             }
-                            ui.painter().circle_filled(c, rad, bottom);
-                            ui.painter().circle_filled(c - Vec2::new(0.0, rad * 0.12), rad * 0.86, top.gamma_multiply(0.6));
+                            let uri = user.picture.as_ref().map(|p| to_uri(&p.display().to_string()));
+                            if let Some(tex) = load(ui, uri.as_slice()) {
+                                let r = Rect::from_center_size(c, Vec2::splat(rad * 2.0));
+                                egui::Image::from_texture(tex).uv(cover_uv(tex.size, r)).rounding(rad).paint_at(ui, r);
+                            } else {
+                                ui.painter().circle_filled(c, rad, bottom);
+                                ui.painter().circle_filled(c - Vec2::new(0.0, rad * 0.12), rad * 0.86, top.gamma_multiply(0.6));
+                                let initial = name.chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_default();
+                                ui.painter().text(c, Align2::CENTER_CENTER, initial, bold(46.0), Color32::WHITE);
+                            }
                             if t > 0.0 {
                                 ui.painter().circle_stroke(c, rad + 5.0, Stroke::new(3.0_f32, Color32::from_white_alpha((255.0 * t) as u8)));
                             }
-                            let initial = name.chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_default();
-                            ui.painter().text(c, Align2::CENTER_CENTER, initial, bold(46.0), Color32::WHITE);
                             ui.painter().text(
                                 rect.center_bottom() - Vec2::new(0.0, 16.0),
                                 Align2::CENTER_CENTER,
@@ -876,8 +891,8 @@ impl App {
 
         if let Some(i) = action {
             next = match next.take().unwrap() {
-                Modal::Profile { game, names, .. } => {
-                    let user = names.get(i).map(|n| (i, n.clone()));
+                Modal::Profile { game, users, .. } => {
+                    let user = users.get(i).map(|u| (i, u.name.clone()));
                     self.launch(&game, user);
                     None
                 }
@@ -1035,7 +1050,7 @@ impl App {
             if profiles.is_empty() {
                 ui.label(RichText::new("Aucun profil trouvé : crée-les dans Eglantine.").color(SECONDARY));
             } else {
-                ui.label(RichText::new(profiles.join("  ·  ")).color(LABEL));
+                ui.label(RichText::new(profiles.iter().map(|p| p.name.as_str()).collect::<Vec<_>>().join("  ·  ")).color(LABEL));
                 ui.label(RichText::new("L'app demande « Qui joue ? » avant de lancer un jeu.").size(13.0).color(SECONDARY));
             }
         });
