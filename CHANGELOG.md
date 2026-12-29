@@ -1,3 +1,9 @@
+## [1.0.9](https://github.com/Rudze/APP-GameLibrary/compare/v1.0.8...v1.0.9) (2026-12-29)
+
+### Bug Fixes
+
+* show the Eglantine profile pictures when asking who is playing ([f9eb96e](https://github.com/Rudze/APP-GameLibrary/commit/f9eb96eb05a36a24ca712565f770c6b61fc3bfbe))
+
 ## [1.0.8](https://github.com/Rudze/APP-GameLibrary/compare/v1.0.7...v1.0.8) (2026-12-29)
 
 ### Bug Fixes
