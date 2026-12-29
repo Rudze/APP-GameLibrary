@@ -1,0 +1,76 @@
+name: Release
+
+# On every push to main, semantic-release reads the commit messages (feat:, fix:...),
+# picks the next version, updates CHANGELOG.md and the Cargo version, then tags and publishes a release.
+# When a new release is created, the Windows and macOS binaries are built and attached to it.
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+  issues: write
+  pull-requests: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - id: before
+        run: echo "tag=$(git describe --tags --abbrev=0 2>/dev/null || true)" >> "$GITHUB_OUTPUT"
+      - name: semantic-release
+        run: >
+          npx --yes
+          -p semantic-release
+          -p @semantic-release/changelog
+          -p @semantic-release/git
+          -p @semantic-release/exec
+          -p conventional-changelog-conventionalcommits@8
+          semantic-release
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - id: tag
+        run: |
+          git fetch --tags --force
+          after=$(git describe --tags --abbrev=0 "$(git rev-parse HEAD)" 2>/dev/null || true)
+          if [ -n "$after" ] && [ "$after" != "${{ steps.before.outputs.tag }}" ]; then
+            echo "tag=$after" >> "$GITHUB_OUTPUT"
+          fi
+
+  binaries:
+    needs: release
+    if: needs.release.outputs.tag != ''
+    strategy:
+      matrix:
+        include:
+          - os: windows-latest
+            asset: game-library-windows-x64.zip
+          - os: macos-latest
+            asset: game-library-macos-arm64.zip
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.release.outputs.tag }}
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --release --locked
+      - name: Package (Windows)
+        if: runner.os == 'Windows'
+        run: Compress-Archive -Path target/release/game-library.exe -DestinationPath ${{ matrix.asset }}
+      - name: Package (macOS)
+        if: runner.os == 'macOS'
+        run: cd target/release && zip ../../${{ matrix.asset }} game-library
+      - name: Upload to release
+        run: gh release upload ${{ needs.release.outputs.tag }} ${{ matrix.asset }} --clobber
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
