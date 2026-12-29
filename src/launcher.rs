@@ -48,20 +48,21 @@ pub fn eglantine_args(rom: &Path, fullscreen: bool, user: Option<usize>) -> Vec<
     a
 }
 
-pub fn launch(game: &Game, lib: &Library, user: Option<usize>) -> Result<(), String> {
+/// Returns the process id of the game, when it is started directly (not through Steam or Riot).
+pub fn launch(game: &Game, lib: &Library, user: Option<usize>) -> Result<Option<u32>, String> {
     match &game.source {
-        Source::Steam { app_id } => open_uri(&format!("steam://rungameid/{app_id}")),
+        Source::Steam { app_id } => open_uri(&format!("steam://rungameid/{app_id}")).map(|_| None),
         Source::Riot { product, patchline } => {
             let client = crate::riot::client().ok_or("Le client Riot n'est pas installé")?;
-            spawn(&client, crate::riot::launch_args(product, patchline))
+            spawn(&client, crate::riot::launch_args(product, patchline)).map(|_| None)
         }
-        Source::Manual { exe, args } => spawn(exe, split_args(args)),
+        Source::Manual { exe, args } => spawn(exe, split_args(args)).map(Some),
         Source::Eglantine { rom } => {
             let exe = &lib.eglantine.exe;
             if !lib.eglantine.enabled() {
                 return Err("Eglantine n'est pas configuré (Réglages)".into());
             }
-            spawn(exe, eglantine_args(rom, lib.eglantine.fullscreen, user))
+            spawn(exe, eglantine_args(rom, lib.eglantine.fullscreen, user)).map(Some)
         }
     }
 }
@@ -107,7 +108,7 @@ fn resolve_exe(exe: &Path) -> PathBuf {
     exe.to_path_buf()
 }
 
-fn spawn(exe: &Path, args: Vec<String>) -> Result<(), String> {
+fn spawn(exe: &Path, args: Vec<String>) -> Result<u32, String> {
     let bin = resolve_exe(exe);
     if !bin.exists() {
         return Err(format!("Introuvable : {}", exe.display()));
@@ -117,7 +118,7 @@ fn spawn(exe: &Path, args: Vec<String>) -> Result<(), String> {
     if let Some(dir) = exe.parent() {
         cmd.current_dir(dir);
     }
-    cmd.spawn().map(|_| ()).map_err(|e| format!("{}: {e}", bin.display()))
+    cmd.spawn().map(|c| c.id()).map_err(|e| format!("{}: {e}", bin.display()))
 }
 
 #[cfg(test)]

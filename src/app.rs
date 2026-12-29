@@ -108,7 +108,33 @@ pub struct App {
     resumed: Arc<AtomicBool>,
     quit: bool,
     ctx: egui::Context,
+    gate: PadGate,
 }
+
+/// Decides if the controller is for the library, or for the game in front of it.
+/// Controllers are read even when another window is active.
+#[derive(Default)]
+struct PadGate {
+    focused: bool,
+    /// A game was started and its window is not there yet.
+    launched: Option<Instant>,
+}
+
+impl PadGate {
+    fn open(&mut self, focused: bool) -> bool {
+        // Presses made in the game can still be waiting in the first frame after coming back.
+        let back = focused && !self.focused;
+        self.focused = focused;
+        if !focused {
+            self.launched = None;
+        }
+        let starting = self.launched.is_some_and(|t| t.elapsed() < LAUNCH_WAIT);
+        focused && !back && !starting
+    }
+}
+
+/// Time left to a game to open its window, so that a second press does not start it twice.
+const LAUNCH_WAIT: Duration = Duration::from_secs(5);
 
 impl App {
     pub fn new(cc: &eframe::CreationContext<'_>, lib: Library, path: PathBuf) -> Self {
@@ -134,6 +160,7 @@ impl App {
             resumed,
             quit: false,
             ctx: cc.egui_ctx.clone(),
+            gate: PadGate::default(),
         };
         // Debug views for screenshots (see debug_screenshot).
         match std::env::var("GAMELIB_DEBUG_VIEW").as_deref() {
@@ -251,8 +278,13 @@ impl App {
                 }
             }
         }
+        system::allow_focus();
         match launcher::launch(&game, &self.lib, user.as_ref().map(|u| u.0)) {
-            Ok(()) => {
+            Ok(pid) => {
+                if let Some(pid) = pid {
+                    system::focus_game(pid);
+                }
+                self.gate.launched = Some(Instant::now());
                 self.lib.games[gi].last_played = Some(now());
                 if let Some((_, name)) = &user {
                     self.lib.eglantine.last_profile = Some(name.clone());
@@ -269,6 +301,10 @@ impl App {
 
     fn collect_input(&mut self, ctx: &egui::Context) -> Vec<Nav> {
         let mut navs = self.pad.poll();
+        if !self.gate.open(ctx.input(|i| i.focused)) {
+            navs.clear();
+            self.pad.clear_input();
+        }
         let typing = ctx.wants_keyboard_input();
         if self.screen == Screen::Library && !typing {
             ctx.input(|i| {
@@ -1200,5 +1236,24 @@ impl App {
         if changed {
             self.save();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn controller_goes_to_the_game() {
+        let mut gate = PadGate::default();
+        assert!(!gate.open(true), "first frame");
+        assert!(gate.open(true));
+        gate.launched = Some(Instant::now());
+        assert!(!gate.open(true), "the game is starting");
+        assert!(!gate.open(false), "the game is in front");
+        assert!(!gate.open(true), "presses left from the game");
+        assert!(gate.open(true), "back in the library");
+        gate.launched = Instant::now().checked_sub(LAUNCH_WAIT);
+        assert!(gate.open(true), "the game never opened");
     }
 }

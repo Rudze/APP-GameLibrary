@@ -193,3 +193,69 @@ pub fn watch_resume(ctx: eframe::egui::Context, flag: Arc<AtomicBool>) {
         }
     });
 }
+
+/// Lets the program about to be started take the focus. Call it before starting the game.
+pub fn allow_focus() {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{AllowSetForegroundWindow, ASFW_ANY};
+        // SAFETY: plain Win32 call.
+        unsafe { AllowSetForegroundWindow(ASFW_ANY) };
+    }
+}
+
+/// Brings the window of the game that was just started to the front, as soon as it opens.
+/// Does nothing if the user went to another program meanwhile.
+#[cfg_attr(not(windows), allow(unused_variables))]
+pub fn focus_game(pid: u32) {
+    #[cfg(windows)]
+    std::thread::spawn(move || {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, SetForegroundWindow};
+        for _ in 0..150 {
+            std::thread::sleep(Duration::from_millis(200));
+            // SAFETY: plain Win32 calls; an old window handle only makes them fail.
+            unsafe {
+                let front = window_pid(GetForegroundWindow());
+                if front == pid {
+                    return;
+                }
+                if front == std::process::id() {
+                    if let Some(window) = main_window(pid) {
+                        SetForegroundWindow(window);
+                    }
+                }
+            }
+        }
+    });
+}
+
+#[cfg(windows)]
+fn window_pid(window: windows_sys::Win32::Foundation::HWND) -> u32 {
+    let mut pid = 0;
+    // SAFETY: plain Win32 call, `pid` stays 0 if the window doesn't exist.
+    unsafe { windows_sys::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId(window, &mut pid) };
+    pid
+}
+
+/// First visible top-level window of a process.
+#[cfg(windows)]
+fn main_window(pid: u32) -> Option<windows_sys::Win32::Foundation::HWND> {
+    use windows_sys::Win32::Foundation::{BOOL, HWND, LPARAM};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{EnumWindows, GetWindow, IsWindowVisible, GW_OWNER};
+    struct Search {
+        pid: u32,
+        found: Option<HWND>,
+    }
+    unsafe extern "system" fn check(window: HWND, param: LPARAM) -> BOOL {
+        let search = &mut *(param as *mut Search);
+        if window_pid(window) == search.pid && IsWindowVisible(window) != 0 && GetWindow(window, GW_OWNER).is_null() {
+            search.found = Some(window);
+            return 0;
+        }
+        1
+    }
+    let mut search = Search { pid, found: None };
+    // SAFETY: `search` outlives the call, which runs `check` on this thread.
+    unsafe { EnumWindows(Some(check), &mut search as *mut Search as LPARAM) };
+    search.found
+}
