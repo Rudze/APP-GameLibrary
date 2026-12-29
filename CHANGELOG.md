@@ -1,3 +1,9 @@
+## [1.0.13](https://github.com/Rudze/APP-GameLibrary/compare/v1.0.12...v1.0.13) (2026-12-29)
+
+### Bug Fixes
+
+* fill the whole screen when starting fullscreen on Windows ([d3e6b87](https://github.com/Rudze/APP-GameLibrary/commit/d3e6b87859afa016200bd3bf03c4085fd2f9d322))
+
 ## [1.0.12](https://github.com/Rudze/APP-GameLibrary/compare/v1.0.11...v1.0.12) (2026-12-29)
 
 ### Bug Fixes
