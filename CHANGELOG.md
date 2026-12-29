@@ -1,3 +1,9 @@
+## [1.0.8](https://github.com/Rudze/APP-GameLibrary/compare/v1.0.7...v1.0.8) (2026-12-29)
+
+### Bug Fixes
+
+* always ask who is playing, even with a single Eglantine profile ([dfd3e76](https://github.com/Rudze/APP-GameLibrary/commit/dfd3e7692898d8c0a198e0489f44e650bbdc9418))
+
 ## [1.0.7](https://github.com/Rudze/APP-GameLibrary/compare/v1.0.6...v1.0.7) (2026-12-29)
 
 ### Bug Fixes
