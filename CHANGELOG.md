@@ -1,3 +1,9 @@
+## [1.0.4](https://github.com/Rudze/APP-GameLibrary/compare/v1.0.3...v1.0.4) (2026-12-29)
+
+### Bug Fixes
+
+* make Eglantine profiles and controllers work with the installed version ([5b97dcf](https://github.com/Rudze/APP-GameLibrary/commit/5b97dcf604064272bff0530cd22a9fc1e0602ff8))
+
 ## [1.0.3](https://github.com/Rudze/APP-GameLibrary/compare/v1.0.2...v1.0.3) (2026-12-29)
 
 ### Bug Fixes
