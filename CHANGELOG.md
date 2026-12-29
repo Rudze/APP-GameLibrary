@@ -1,3 +1,9 @@
+## [1.0.2](https://github.com/Rudze/APP-GameLibrary/compare/v1.0.1...v1.0.2) (2026-12-29)
+
+### Bug Fixes
+
+* simplify to one page and drive Eglantine profiles and controllers ([29ade84](https://github.com/Rudze/APP-GameLibrary/commit/29ade84be82ccd88e514347ebb57591f6a6c2524))
+
 ## [1.0.1](https://github.com/Rudze/APP-GameLibrary/compare/v1.0.0...v1.0.1) (2026-12-29)
 
 ### Bug Fixes
