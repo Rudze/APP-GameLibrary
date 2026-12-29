@@ -215,7 +215,7 @@ impl App {
         let Some(gi) = self.game_idx(&id) else { return };
         if matches!(self.lib.games[gi].source, Source::Eglantine { .. }) {
             let names = self.eglantine_profiles();
-            if names.len() > 1 {
+            if !names.is_empty() {
                 let idx = self
                     .lib
                     .eglantine
@@ -1036,7 +1036,7 @@ impl App {
                 ui.label(RichText::new("Aucun profil trouvé : crée-les dans Eglantine.").color(SECONDARY));
             } else {
                 ui.label(RichText::new(profiles.join("  ·  ")).color(LABEL));
-                ui.label(RichText::new("Avec plusieurs profils, l'app demande « Qui joue ? » avant de lancer un jeu.").size(13.0).color(SECONDARY));
+                ui.label(RichText::new("L'app demande « Qui joue ? » avant de lancer un jeu.").size(13.0).color(SECONDARY));
             }
         });
     }
