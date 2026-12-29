@@ -1,3 +1,9 @@
+## [1.0.11](https://github.com/Rudze/APP-GameLibrary/compare/v1.0.10...v1.0.11) (2026-12-29)
+
+### Bug Fixes
+
+* one Animal Crossing island per Eglantine profile ([8ea2709](https://github.com/Rudze/APP-GameLibrary/commit/8ea27099b54be24c369cb92a89215baaeb7f55d8))
+
 ## [1.0.10](https://github.com/Rudze/APP-GameLibrary/compare/v1.0.9...v1.0.10) (2026-12-29)
 
 ### Bug Fixes
