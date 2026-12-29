@@ -1,3 +1,9 @@
+## [1.0.6](https://github.com/Rudze/APP-GameLibrary/compare/v1.0.5...v1.0.6) (2026-12-29)
+
+### Bug Fixes
+
+* show the same games as Eglantine instead of a games folder ([b8d1bbc](https://github.com/Rudze/APP-GameLibrary/commit/b8d1bbce78fcc51f95c9ed5f1743a4f19a7025cf))
+
 ## [1.0.5](https://github.com/Rudze/APP-GameLibrary/compare/v1.0.4...v1.0.5) (2026-12-29)
 
 ### Bug Fixes
