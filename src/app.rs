@@ -1,6 +1,7 @@
 use crate::eglantine;
 use crate::gamepad::{Nav, Pad};
 use crate::launcher;
+use crate::islands::{self, Islands};
 use crate::model::{default_map, now, to_uri, Game, Library, Source, SWITCH_BUTTONS};
 use crate::{riot, scan};
 use crate::system::{self, Power};
@@ -23,6 +24,14 @@ const SIDE: f32 = 44.0;
 enum Screen {
     Library,
     Settings,
+}
+
+/// Second step of the picker: the island (Animal Crossing).
+struct IslandPick {
+    /// Who plays: (index, name).
+    player: (usize, String),
+    /// Which users already have an island.
+    exists: Vec<bool>,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -67,7 +76,7 @@ impl Store {
 
 enum Modal {
     /// "Qui joue ?": Eglantine users before starting a game.
-    Profile { game: String, idx: usize, users: Vec<eglantine::Profile> },
+    Profile { game: String, idx: usize, users: Vec<eglantine::Profile>, islands: Option<IslandPick> },
     Details { game: String, idx: usize, name: String, cover: String },
     /// Waiting for a controller press to map a Switch button.
     Remap { key: String },
@@ -172,8 +181,8 @@ impl App {
             Ok("power") => app.modal = Some(Modal::Power { idx: 0 }),
             Ok("profile") => {
                 if let Some(g) = app.lib.games.first() {
-                    let users = ["Rudy", "Léa", "Tom"].map(|n| eglantine::Profile { name: n.into(), picture: None }).into();
-                    app.modal = Some(Modal::Profile { game: g.id.clone(), idx: 0, users });
+                    let users = ["Rudy", "Léa", "Tom"].map(|n| eglantine::Profile { id: n.into(), name: n.into(), picture: None }).into();
+                    app.modal = Some(Modal::Profile { game: g.id.clone(), idx: 0, users, islands: None });
                 }
             }
             _ => {}
@@ -256,11 +265,42 @@ impl App {
                     .as_ref()
                     .and_then(|n| users.iter().position(|u| u.name == *n))
                     .unwrap_or(0);
-                self.modal = Some(Modal::Profile { game: id, idx, users });
+                self.modal = Some(Modal::Profile { game: id, idx, users, islands: None });
                 return;
             }
         }
         self.launch(&id, None);
+    }
+
+    /// A user was chosen in the picker: who plays, then (Animal Crossing) on which island.
+    /// Returns the next picker to show (if any).
+    fn pick_user(&mut self, game: String, users: Vec<eglantine::Profile>, islands: Option<IslandPick>, idx: usize) -> Option<Modal> {
+        let user = users.get(idx).map(|u| (idx, u.name.clone()))?;
+        let ids: Vec<&str> = users.iter().map(|u| u.id.as_str()).collect();
+        let ask = game == islands::GAME_ID && self.lib.eglantine.islands && users.len() > 1;
+        let result = match islands {
+            None if !ask => {
+                self.launch(&game, Some(user));
+                return None;
+            }
+            None => match Islands::new(&eglantine::dirs(&self.lib.eglantine.exe)).and_then(|i| i.existing(&ids)) {
+                Ok(exists) => return Some(Modal::Profile { game, idx, users, islands: Some(IslandPick { player: user, exists }) }),
+                Err(e) => Err(e),
+            },
+            Some(pick) => self.prepare_island(&ids, idx).map(|_| self.launch(&game, Some(pick.player))),
+        };
+        if let Err(e) = result {
+            self.notify(format!("Jeu non lancé : {e}"));
+        }
+        None
+    }
+
+    fn prepare_island(&self, ids: &[&str], idx: usize) -> Result<(), String> {
+        let exe = &self.lib.eglantine.exe;
+        if system::is_running(exe)? {
+            return Err("ferme d'abord Eglantine".into());
+        }
+        Islands::new(&eglantine::dirs(exe))?.activate(ids[0], ids[idx])
     }
 
     /// `user` = (index, name) of the Eglantine user.
@@ -398,19 +438,15 @@ impl App {
 
     fn handle_modal(&mut self, modal: Modal, nav: Nav) -> Option<Modal> {
         match modal {
-            Modal::Profile { game, mut idx, users } => {
+            Modal::Profile { game, mut idx, users, islands } => {
                 match nav {
                     Nav::Up | Nav::Left => idx = idx.saturating_sub(1),
                     Nav::Down | Nav::Right => idx = (idx + 1).min(users.len().saturating_sub(1)),
-                    Nav::Accept => {
-                        let user = users.get(idx).map(|u| (idx, u.name.clone()));
-                        self.launch(&game, user);
-                        return None;
-                    }
+                    Nav::Accept => return self.pick_user(game, users, islands, idx),
                     Nav::Back => return None,
                     _ => {}
                 }
-                Some(Modal::Profile { game, idx, users })
+                Some(Modal::Profile { game, idx, users, islands })
             }
             Modal::Details { game, mut idx, name, cover } => {
                 match nav {
@@ -524,6 +560,11 @@ impl App {
 }
 
 const DETAIL_ACTIONS: [&str; 5] = ["▶  Jouer", "Enregistrer", "Masquer", "Supprimer", "Fermer"];
+
+fn island_name(user: &str) -> String {
+    let vowel = user.chars().next().is_some_and(|c| "aàâeéèêiîoôuyh".contains(c.to_ascii_lowercase()));
+    format!("Île {}{user}", if vowel { "d'" } else { "de " })
+}
 
 fn plural(n: usize) -> &'static str {
     if n > 1 { "s" } else { "" }
@@ -795,11 +836,14 @@ impl App {
             .order(egui::Order::Foreground)
             .frame(egui::Frame::window(&ctx.style()).fill(SURFACE).inner_margin(Margin::same(32.0)).rounding(24.0).stroke(Stroke::NONE))
             .show(ctx, |ui| match next.as_mut().unwrap() {
-                Modal::Profile { game, idx, users } => {
+                Modal::Profile { game, idx, users, islands } => {
                     let gname = self.game_idx(game).map(|i| self.lib.games[i].name.clone()).unwrap_or_default();
                     ui.vertical_centered(|ui| {
-                        ui.label(RichText::new("Qui joue ?").font(bold(32.0)).color(LABEL));
-                        ui.label(RichText::new(gname).size(16.0).color(SECONDARY));
+                        ui.label(RichText::new(if islands.is_some() { "Quelle île ?" } else { "Qui joue ?" }).font(bold(32.0)).color(LABEL));
+                        ui.label(RichText::new(match islands {
+                            Some(i) => format!("{gname} · {} joue", i.player.1),
+                            None => gname,
+                        }).size(16.0).color(SECONDARY));
                     });
                     ui.add_space(26.0);
                     ui.horizontal(|ui| {
@@ -808,7 +852,7 @@ impl App {
                         ui.add_space(((ui.available_width() - width) / 2.0).max(0.0));
                         for (i, user) in users.iter().enumerate() {
                             let name = &user.name;
-                            let (rect, resp) = ui.allocate_exact_size(Vec2::new(130.0, 170.0), Sense::click());
+                            let (rect, resp) = ui.allocate_exact_size(Vec2::new(130.0, if islands.is_some() { 192.0 } else { 170.0 }), Sense::click());
                             let sel = i == *idx;
                             let t = ui.ctx().animate_bool_with_time(egui::Id::new(("prof", i)), sel, 0.16);
                             let c = rect.center_top() + Vec2::new(0.0, 62.0);
@@ -837,12 +881,21 @@ impl App {
                                 ui.painter().circle_stroke(c, rad + 5.0, Stroke::new(3.0_f32, Color32::from_white_alpha((255.0 * t) as u8)));
                             }
                             ui.painter().text(
-                                rect.center_bottom() - Vec2::new(0.0, 16.0),
+                                rect.center_top() + Vec2::new(0.0, 154.0),
                                 Align2::CENTER_CENTER,
-                                name,
+                                if islands.is_some() { island_name(name) } else { name.clone() },
                                 FontId::proportional(17.0),
                                 if sel { LABEL } else { SECONDARY },
                             );
+                            if islands.as_ref().is_some_and(|p| !p.exists[i]) {
+                                ui.painter().text(
+                                    rect.center_top() + Vec2::new(0.0, 177.0),
+                                    Align2::CENTER_CENTER,
+                                    "Nouvelle",
+                                    FontId::proportional(13.0),
+                                    SECONDARY,
+                                );
+                            }
                             if resp.hovered() {
                                 *idx = i;
                             }
@@ -927,11 +980,7 @@ impl App {
 
         if let Some(i) = action {
             next = match next.take().unwrap() {
-                Modal::Profile { game, users, .. } => {
-                    let user = users.get(i).map(|u| (i, u.name.clone()));
-                    self.launch(&game, user);
-                    None
-                }
+                Modal::Profile { game, users, islands, .. } => self.pick_user(game, users, islands, i),
                 Modal::Details { game, name, cover, .. } => self.detail_action(game, i, name, cover),
                 Modal::Remap { .. } => None,
                 Modal::Power { .. } => {
@@ -1090,6 +1139,21 @@ impl App {
                 ui.label(RichText::new("L'app demande « Qui joue ? » avant de lancer un jeu.").size(13.0).color(SECONDARY));
             }
         });
+        if self.game_idx(islands::GAME_ID).is_some() {
+            let islands = Islands::new(&dirs);
+            let footer = match &islands {
+                Ok(i) => format!("Copies de sécurité : {}", i.folder().display()),
+                Err(e) => format!("Impossible : {e}"),
+            };
+            group(ui, "ANIMAL CROSSING", Some(&footer), |ui| {
+                ui.checkbox(&mut self.lib.eglantine.islands, "Une île par profil");
+                ui.label(
+                    RichText::new("À partir de deux profils, l'app demande « Quelle île ? » avant de lancer le jeu. Lance-le toujours depuis l'app : ouvert directement dans Eglantine, il reprend la dernière île utilisée.")
+                        .size(13.0)
+                        .color(SECONDARY),
+                );
+            });
+        }
     }
 
     fn settings_controller(&mut self, ui: &mut egui::Ui) {

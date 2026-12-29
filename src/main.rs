@@ -3,6 +3,7 @@
 mod app;
 mod eglantine;
 mod gamepad;
+mod islands;
 mod launcher;
 mod model;
 mod nca;

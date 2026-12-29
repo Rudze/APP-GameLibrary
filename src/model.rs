@@ -69,6 +69,9 @@ pub struct EglantineSettings {
     /// Name of the last Eglantine user who played.
     #[serde(default)]
     pub last_profile: Option<String>,
+    /// Animal Crossing: ask which island to play on, see `islands`.
+    #[serde(default = "yes")]
+    pub islands: bool,
 }
 
 impl EglantineSettings {
@@ -80,7 +83,7 @@ impl EglantineSettings {
 
 impl Default for EglantineSettings {
     fn default() -> Self {
-        Self { exe: PathBuf::new(), fullscreen: true, last_profile: None }
+        Self { exe: PathBuf::new(), fullscreen: true, last_profile: None, islands: true }
     }
 }
 

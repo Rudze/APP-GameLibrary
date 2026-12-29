@@ -36,6 +36,7 @@ It is written in **Rust** with **egui** and **SDL3**, in an **Apple-style black*
 * ✅ **One page**: every game, sorted by **last launched**
 * ✅ **Eglantine** (Switch 2 emulator, fork of Eden) games: same list, names and icons as in the emulator, without updates and DLC
 * ✅ **"Who's playing?"**: Eglantine user profiles are read from the emulator, the game starts with the chosen one (`-u`)
+* ✅ **Animal Crossing: one island per user**: pick the island before playing, with safety copies
 * ✅ **Controller setup in the app**: remap the Switch buttons, the config is written to Eglantine (`qt-config.ini`) before each game, one player per connected controller
 * ✅ **Controller hints** shown only when a controller is plugged in
 * ✅ **Power menu** (Select button): sleep, restart, shut down, like in Steam Big Picture
@@ -59,6 +60,7 @@ APP-GameLibrary/
 │   ├── nca.rs        # Tells Switch games from updates and DLC
 │   ├── riot.rs       # Riot games search and launch
 │   ├── launcher.rs   # Starts Steam, Riot, Eglantine and other games
+│   ├── islands.rs    # Animal Crossing: one island per user
 │   ├── system.rs     # Power actions, start at login, wake / unlock detection
 │   └── gamepad.rs    # Controllers through SDL3
 ├── assets/           # App icon

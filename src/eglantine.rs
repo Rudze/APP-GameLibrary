@@ -100,6 +100,7 @@ pub fn game_folders(config: &str, data: &Path) -> Vec<GameFolder> {
 }
 
 pub struct Profile {
+    pub id: String,
     pub name: String,
     /// Picture chosen in Eglantine.
     pub picture: Option<PathBuf>,
@@ -123,8 +124,9 @@ pub fn profiles(data: &Path) -> Vec<Profile> {
         let end = raw.iter().position(|b| *b == 0).unwrap_or(raw.len());
         let name = String::from_utf8_lossy(&raw[..end]).trim().to_string();
         let name = if name.is_empty() { format!("Joueur {}", out.len() + 1) } else { name };
-        let picture = Some(dir.join(format!("{}.jpg", uuid(&user[..16])))).filter(|p| p.is_file());
-        out.push(Profile { name, picture });
+        let id = uuid(&user[..16]);
+        let picture = Some(dir.join(format!("{id}.jpg"))).filter(|p| p.is_file());
+        out.push(Profile { id, name, picture });
     }
     out
 }

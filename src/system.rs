@@ -259,3 +259,32 @@ fn main_window(pid: u32) -> Option<windows_sys::Win32::Foundation::HWND> {
     unsafe { EnumWindows(Some(check), &mut search as *mut Search as LPARAM) };
     search.found
 }
+
+/// Is this program running? An error means it can't be known.
+pub fn is_running(exe: &std::path::Path) -> Result<bool, String> {
+    let name = exe.file_name().and_then(|n| n.to_str()).ok_or("programme inconnu")?;
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        let out = Command::new("tasklist")
+            .args(["/NH", "/FO", "CSV", "/FI", &format!("IMAGENAME eq {name}")])
+            .creation_flags(CREATE_NO_WINDOW)
+            .output()
+            .map_err(|e| format!("tasklist: {e}"))?;
+        if !out.status.success() {
+            return Err("programmes ouverts inconnus".into());
+        }
+        Ok(String::from_utf8_lossy(&out.stdout).to_lowercase().contains(&format!("\"{}\"", name.to_lowercase())))
+    }
+    #[cfg(not(windows))]
+    {
+        // `Eglantine.app` runs `eglantine`.
+        let out = Command::new("pgrep").args(["-ix", name.trim_end_matches(".app")]).output().map_err(|e| format!("pgrep: {e}"))?;
+        match out.status.code() {
+            Some(0) => Ok(true),
+            Some(1) => Ok(false),
+            _ => Err("programmes ouverts inconnus".into()),
+        }
+    }
+}
