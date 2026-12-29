@@ -1,7 +1,8 @@
+use crate::anim;
 use crate::eglantine;
 use crate::gamepad::{Nav, Pad};
-use crate::launcher;
 use crate::islands::{self, Islands};
+use crate::launcher;
 use crate::model::{default_map, now, to_uri, Game, Library, Source, SWITCH_BUTTONS};
 use crate::{riot, scan};
 use crate::system::{self, Power};
@@ -631,10 +632,12 @@ fn debug_screenshot(ctx: &egui::Context) {
 
 // ---------- drawing ----------
 
+const COVER_FILES: &[&str] = &["png", "apng", "jpg", "jpeg", "webp", "gif"];
+
 fn load(ui: &egui::Ui, uris: &[String]) -> Option<egui::load::SizedTexture> {
     for uri in uris {
         match ui.ctx().try_load_texture(uri, TextureOptions::LINEAR, SizeHint::default()) {
-            Ok(TexturePoll::Ready { texture }) => return Some(texture),
+            Ok(TexturePoll::Ready { texture }) => return Some(anim::texture(ui.ctx(), uri).unwrap_or(texture)),
             Ok(TexturePoll::Pending { .. }) => return None,
             Err(_) => continue,
         }
@@ -928,7 +931,7 @@ impl App {
                             ui.horizontal(|ui| {
                                 ui.add(egui::TextEdit::singleline(cover).desired_width(270.0).margin(Margin::symmetric(10.0, 8.0)));
                                 if ui.button("Parcourir…").clicked() {
-                                    if let Some(p) = rfd::FileDialog::new().add_filter("Image", &["png", "jpg", "jpeg", "webp"]).pick_file() {
+                                    if let Some(p) = rfd::FileDialog::new().add_filter("Image", COVER_FILES).pick_file() {
                                         *cover = p.display().to_string();
                                     }
                                 }
@@ -1250,9 +1253,9 @@ impl App {
                 ui.end_row();
                 ui.label("Jaquette");
                 ui.horizontal(|ui| {
-                    ui.add(egui::TextEdit::singleline(&mut f.cover).hint_text("URL ou fichier image").desired_width(340.0).margin(m));
+                    ui.add(egui::TextEdit::singleline(&mut f.cover).hint_text("URL ou fichier image, même animé").desired_width(340.0).margin(m));
                     if ui.button("Parcourir…").clicked() {
-                        if let Some(p) = rfd::FileDialog::new().add_filter("Image", &["png", "jpg", "jpeg", "webp"]).pick_file() {
+                        if let Some(p) = rfd::FileDialog::new().add_filter("Image", COVER_FILES).pick_file() {
                             f.cover = p.display().to_string();
                         }
                     }

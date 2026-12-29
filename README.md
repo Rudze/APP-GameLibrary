@@ -42,6 +42,7 @@ It is written in **Rust** with **egui** and **SDL3**, in an **Apple-style black*
 * ✅ **Power menu** (Select button): sleep, restart, shut down, like in Steam Big Picture
 * ✅ **Console mode** (off by default): starts with the computer and comes back fullscreen on the games page after sleep or unlock
 * ✅ **Steam** and **Riot** games, and **any app** added by hand
+* ✅ **Animated covers**: GIF, WebP and APNG, paused while a game is in front
 * ✅ **Search on demand**: games are only looked for when you press the button in the settings
 
 ---
@@ -55,6 +56,7 @@ APP-GameLibrary/
 │   ├── app.rs        # UI: games page, profile picker, settings
 │   ├── theme.rs      # Apple-style black theme
 │   ├── model.rs      # Games, controller layout, JSON storage
+│   ├── anim.rs       # Animated covers
 │   ├── eglantine.rs  # Eglantine folders, profiles and controller config
 │   ├── scan.rs       # Steam and Eglantine games search
 │   ├── nca.rs        # Tells Switch games from updates and DLC

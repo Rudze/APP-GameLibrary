@@ -10,7 +10,7 @@ repository = "https://github.com/Rudze/APP-GameLibrary"
 [dependencies]
 eframe = "0.29"
 egui_extras = { version = "0.29", features = ["file", "http", "image"] }
-image = { version = "0.25", default-features = false, features = ["ico", "jpeg", "png", "webp"] }
+image = { version = "0.25", default-features = false, features = ["gif", "ico", "jpeg", "png", "webp"] }
 # Eglantine uses SDL3 too: same library = same controller ids and button numbers.
 sdl3-sys = { version = "0.7.4", features = ["build-from-source-static"] }
 rfd = "0.15"
@@ -18,6 +18,9 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 directories = "5"
 aes = "0.8"
+
+[dev-dependencies]
+png = "0.18.1"
 
 # Only controllers are used: without this, SDL wants every X11 / Wayland / audio development file.
 [target.'cfg(target_os = "linux")'.dependencies]
