@@ -113,6 +113,8 @@ pub struct App {
     pad: Pad,
     status: Option<(String, Instant)>,
     fullscreen: bool,
+    /// The window got its normal size (not done when the app starts fullscreen).
+    sized: bool,
     form: ManualForm,
     /// Set by the wake / unlock watcher.
     resumed: Arc<AtomicBool>,
@@ -166,6 +168,7 @@ impl App {
             pad: Pad::new(raw_input),
             status: None,
             fullscreen,
+            sized: !fullscreen,
             form: ManualForm::default(),
             resumed,
             quit: false,
@@ -375,6 +378,9 @@ impl App {
     fn toggle_fullscreen(&mut self, ctx: &egui::Context) {
         self.fullscreen = !self.fullscreen;
         ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(self.fullscreen));
+        if !self.fullscreen && !std::mem::replace(&mut self.sized, true) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(WINDOW_SIZE.into()));
+        }
     }
 
     fn handle(&mut self, nav: Nav) {
@@ -631,6 +637,9 @@ fn debug_screenshot(ctx: &egui::Context) {
 }
 
 // ---------- drawing ----------
+
+/// Size of the window when it is not fullscreen.
+pub const WINDOW_SIZE: [f32; 2] = [1280.0, 800.0];
 
 const COVER_FILES: &[&str] = &["png", "apng", "jpg", "jpeg", "webp", "gif"];
 

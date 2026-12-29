@@ -22,12 +22,17 @@ fn main() -> eframe::Result<()> {
     });
     let lib = model::Library::load(&path);
 
+    let fullscreen = lib.settings.start_fullscreen || lib.settings.return_home;
+    let mut viewport = eframe::egui::ViewportBuilder::default();
+    if !fullscreen {
+        // On Windows this size would also shrink the fullscreen window.
+        viewport = viewport.with_inner_size(app::WINDOW_SIZE);
+    }
     let options = eframe::NativeOptions {
-        viewport: eframe::egui::ViewportBuilder::default()
+        viewport: viewport
             .with_title("Game Library")
-            .with_inner_size([1280.0, 800.0])
             .with_min_inner_size([800.0, 500.0])
-            .with_fullscreen(lib.settings.start_fullscreen || lib.settings.return_home)
+            .with_fullscreen(fullscreen)
             // macOS: content under a transparent title bar, like native apps.
             .with_fullsize_content_view(true)
             .with_titlebar_shown(false)
