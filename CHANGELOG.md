@@ -1,3 +1,9 @@
+## [1.0.5](https://github.com/Rudze/APP-GameLibrary/compare/v1.0.4...v1.0.5) (2026-12-29)
+
+### Bug Fixes
+
+* build the Linux version without SDL's unused video and audio parts ([b1edbe5](https://github.com/Rudze/APP-GameLibrary/commit/b1edbe55547480452cb7c78e6d42bcadf54b1d18))
+
 ## [1.0.4](https://github.com/Rudze/APP-GameLibrary/compare/v1.0.3...v1.0.4) (2026-12-29)
 
 ### Bug Fixes
