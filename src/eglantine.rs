@@ -7,11 +7,12 @@
 
 use std::path::{Path, PathBuf};
 
-pub const EXTENSIONS: &str = "nsp, xci, nro, nca, nso";
+pub const EXTENSIONS: &[&str] = &["nsp", "xci", "nro", "nca", "nso", "nsz", "xcz", "nup"];
 
 pub struct Dirs {
     pub config_file: PathBuf,
     pub data: PathBuf,
+    pub cache: PathBuf,
 }
 
 pub fn dirs(exe: &Path) -> Dirs {
@@ -19,7 +20,7 @@ pub fn dirs(exe: &Path) -> Dirs {
     if let Some(parent) = exe.parent().filter(|p| !p.as_os_str().is_empty()) {
         let portable = parent.join("user");
         if portable.is_dir() {
-            return Dirs { config_file: portable.join("config").join("qt-config.ini"), data: portable };
+            return Dirs { config_file: portable.join("config").join("qt-config.ini"), cache: portable.join("cache"), data: portable };
         }
     }
     pick(user_dirs("eglantine"), user_dirs("eden"))
@@ -38,7 +39,7 @@ fn pick(current: Dirs, old: Dirs) -> Dirs {
 #[cfg(windows)]
 fn user_dirs(name: &str) -> Dirs {
     let root = std::env::var_os("APPDATA").map(PathBuf::from).unwrap_or_default().join(name);
-    Dirs { config_file: root.join("config").join("qt-config.ini"), data: root }
+    Dirs { config_file: root.join("config").join("qt-config.ini"), cache: root.join("cache"), data: root }
 }
 
 #[cfg(not(windows))]
@@ -50,12 +51,52 @@ fn user_dirs(name: &str) -> Dirs {
     Dirs {
         config_file: xdg("XDG_CONFIG_HOME", ".config").join(name).join("qt-config.ini"),
         data: xdg("XDG_DATA_HOME", ".local/share").join(name),
+        cache: xdg("XDG_CACHE_HOME", ".cache").join(name),
     }
 }
 
 /// Eglantine's "raw input" setting (off by default): it changes the controller ids.
 pub fn raw_input(config_file: &Path) -> bool {
     std::fs::read_to_string(config_file).unwrap_or_default().lines().any(|l| l.trim() == "enable_raw_input=true")
+}
+
+#[derive(Debug, PartialEq)]
+pub enum FolderKind {
+    /// Folder added in Eglantine, with or without its subfolders.
+    Games { deep: bool },
+    /// Games installed in the emulated console or SD card.
+    Installed,
+}
+
+#[derive(Debug, PartialEq)]
+pub struct GameFolder {
+    pub path: PathBuf,
+    pub kind: FolderKind,
+}
+
+/// Folders of Eglantine's own game list, in its order (`Paths\gamedirs` in its config).
+pub fn game_folders(config: &str, data: &Path) -> Vec<GameFolder> {
+    let get = |key: &str| {
+        config.lines().find_map(|l| {
+            let v = l.trim().strip_prefix(key)?.strip_prefix('=')?.trim();
+            Some(v.strip_prefix('"').and_then(|v| v.strip_suffix('"')).unwrap_or(v)).filter(|v| !v.is_empty())
+        })
+    };
+    let storage = |key: &str, default: &str| get(key).map(PathBuf::from).unwrap_or_else(|| data.join(default));
+    let installed = |path: PathBuf| Some(GameFolder { path, kind: FolderKind::Installed });
+    let count = get(r"Paths\gamedirs\size").and_then(|n| n.parse::<usize>().ok()).unwrap_or(0);
+    (1..=count)
+        .filter_map(|i| match get(&format!(r"Paths\gamedirs\{i}\path"))? {
+            "UserNAND" => installed(storage("nand_directory", "nand").join("user/Contents/registered")),
+            "SDMC" => installed(storage("sdmc_directory", "sdmc").join("Nintendo/Contents/registered")),
+            // Console system files: no games.
+            "SysNAND" => None,
+            path => {
+                let deep = get(&format!(r"Paths\gamedirs\{i}\deep_scan")) == Some("true");
+                Some(GameFolder { path: path.into(), kind: FolderKind::Games { deep } })
+            }
+        })
+        .collect()
 }
 
 /// Eglantine user names, in the order used by `-u <index>`.
@@ -142,10 +183,24 @@ mod tests {
     use super::*;
 
     #[test]
+    fn folders() {
+        let config = "nand_directory=D:/nand\nPaths\\gamedirs\\size=4\nPaths\\gamedirs\\1\\path=SDMC\nPaths\\gamedirs\\2\\path=UserNAND\nPaths\\gamedirs\\3\\path=SysNAND\nPaths\\gamedirs\\4\\path=\"G:/My ROMs\"\nPaths\\gamedirs\\4\\deep_scan\\default=false\nPaths\\gamedirs\\4\\deep_scan=true\nPaths\\gamedirs\\5\\path=G:/old\n";
+        let got = game_folders(config, Path::new("data"));
+        assert_eq!(
+            got,
+            vec![
+                GameFolder { path: Path::new("data/sdmc/Nintendo/Contents/registered").into(), kind: FolderKind::Installed },
+                GameFolder { path: "D:/nand/user/Contents/registered".into(), kind: FolderKind::Installed },
+                GameFolder { path: "G:/My ROMs".into(), kind: FolderKind::Games { deep: true } },
+            ]
+        );
+    }
+
+    #[test]
     fn pick_dirs() {
         let root = std::env::temp_dir().join("gamelib-test-dirs");
         let _ = std::fs::remove_dir_all(&root);
-        let dirs = |name: &str| Dirs { config_file: root.join(name).join("config/qt-config.ini"), data: root.join(name) };
+        let dirs = |name: &str| Dirs { config_file: root.join(name).join("config/qt-config.ini"), cache: root.join(name).join("cache"), data: root.join(name) };
         let picked = || pick(dirs("eglantine"), dirs("eden")).data;
         assert_eq!(picked(), root.join("eglantine"));
         // Old build, even if a config was written in the new folder.

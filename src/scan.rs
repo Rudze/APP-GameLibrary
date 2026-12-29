@@ -1,6 +1,8 @@
-//! Automatic detection: installed Steam games and emulator ROM folders.
+//! Automatic detection: installed Steam games, and the games Eglantine knows about.
 
+use crate::eglantine::{self, Dirs, FolderKind};
 use crate::model::{Game, Source};
+use crate::nca::{self, HeaderKey};
 use std::path::{Path, PathBuf};
 
 /// Steam root folder for the current OS, if installed.
@@ -110,6 +112,7 @@ pub fn scan_steam() -> Vec<Game> {
                 name: title,
                 source: Source::Steam { app_id: id },
                 cover: None,
+                icon: None,
                 hidden: false,
                 last_played: None,
                 detected: true,
@@ -137,46 +140,89 @@ pub fn clean_rom_name(path: &Path) -> String {
     if cleaned.is_empty() { stem } else { cleaned }
 }
 
-fn walk(dir: &Path, exts: &[String], depth: u32, out: &mut Vec<PathBuf>) {
+fn has_ext(p: &Path, exts: &[&str]) -> bool {
+    p.extension().map(|e| exts.contains(&e.to_string_lossy().to_lowercase().as_str())).unwrap_or(false)
+}
+
+fn walk(dir: &Path, exts: &[&str], depth: u32, out: &mut Vec<PathBuf>) {
     let Ok(entries) = std::fs::read_dir(dir) else { return };
     for e in entries.flatten() {
         let p = e.path();
         if p.is_dir() {
-            // A macOS bundle or a folder-game counts as a ROM if its extension matches.
-            if matches_ext(&p, exts) {
-                out.push(p);
-            } else if depth > 0 {
+            if depth > 0 {
                 walk(&p, exts, depth - 1, out);
             }
-        } else if matches_ext(&p, exts) {
+        } else if has_ext(&p, exts) {
             out.push(p);
         }
     }
 }
 
-fn matches_ext(p: &Path, exts: &[String]) -> bool {
-    p.extension().map(|e| exts.contains(&e.to_string_lossy().to_lowercase())).unwrap_or(false)
+/// True if the file name says it is an update or a DLC: "[UPD]", "[DLC]" or a title id like
+/// "[0100ABC012345800]" (base games end with 000).
+fn named_as_addon(path: &Path) -> bool {
+    let name = path.file_name().unwrap_or_default().to_string_lossy().to_lowercase();
+    name.split(['[', ']', '(', ')']).any(|tag| {
+        matches!(tag, "upd" | "update" | "dlc")
+            || (tag.len() == 16 && u64::from_str_radix(tag, 16).is_ok_and(|id| id & 0xFFF != 0))
+    })
 }
 
-/// Games in the Eglantine games folders.
-pub fn scan_eglantine(dirs: &[PathBuf]) -> Vec<Game> {
-    let exts: Vec<String> = crate::eglantine::EXTENSIONS.split(", ").map(String::from).collect();
-    let mut roms = Vec::new();
-    for d in dirs {
-        walk(d, &exts, 3, &mut roms);
+/// The games Eglantine shows: its games folders and the games installed in it.
+/// Updates and DLC are left out. Names and icons come from Eglantine's own cache when it has them.
+pub fn scan_eglantine(dirs: &Dirs) -> Vec<Game> {
+    let key = HeaderKey::load(&dirs.data);
+    let config = std::fs::read_to_string(&dirs.config_file).unwrap_or_default();
+    let mut out: Vec<Game> = Vec::new();
+    for folder in eglantine::game_folders(&config, &dirs.data) {
+        let mut files = Vec::new();
+        let (exts, depth): (&[&str], u32) = match folder.kind {
+            FolderKind::Games { deep: true } => (eglantine::EXTENSIONS, 16),
+            FolderKind::Games { deep: false } => (eglantine::EXTENSIONS, 0),
+            FolderKind::Installed => (&["nca"], 1),
+        };
+        walk(&folder.path, exts, depth, &mut files);
+        files.sort();
+        for rom in files {
+            let ids = key.as_ref().and_then(|k| nca::games(&rom, k));
+            let id = match (&ids, &folder.kind) {
+                (Some(ids), _) if ids.is_empty() => continue,
+                (Some(ids), _) => Some(ids[0]),
+                // Installed content that can't be identified: nothing useful to show.
+                (None, FolderKind::Installed) => continue,
+                (None, _) if named_as_addon(&rom) => continue,
+                (None, _) => None,
+            };
+            let game = eglantine_game(rom, id, &folder.kind, &dirs.cache);
+            if !out.iter().any(|g| g.id == game.id) {
+                out.push(game);
+            }
+        }
     }
-    roms.sort();
-    roms.into_iter()
-        .map(|rom| Game {
-            id: format!("eglantine:{}", rom.display()),
-            name: clean_rom_name(&rom),
-            source: Source::Eglantine { rom },
-            cover: None,
-            hidden: false,
-            last_played: None,
-            detected: true,
-        })
-        .collect()
+    out
+}
+
+fn eglantine_game(rom: PathBuf, id: Option<u64>, kind: &FolderKind, cache: &Path) -> Game {
+    let cached = |ext: &str| id.map(|id| cache.join("game_list").join(format!("{id:016X}.{ext}")));
+    let name = cached("appname.txt")
+        .and_then(|p| std::fs::read_to_string(p).ok())
+        .map(|n| n.trim().to_string())
+        .filter(|n| !n.is_empty())
+        .unwrap_or_else(|| match (kind, id) {
+            (FolderKind::Installed, Some(id)) => format!("{id:016X}"),
+            _ => clean_rom_name(&rom),
+        });
+    let icon = cached("jpeg").filter(|p| p.metadata().is_ok_and(|m| m.len() > 0));
+    Game {
+        id: id.map(|id| format!("eglantine:{id:016X}")).unwrap_or_else(|| format!("eglantine:{}", rom.display())),
+        name,
+        source: Source::Eglantine { rom },
+        cover: None,
+        icon,
+        hidden: false,
+        last_played: None,
+        detected: true,
+    }
 }
 
 #[cfg(test)]
@@ -194,5 +240,39 @@ mod tests {
     fn rom_name() {
         assert_eq!(clean_rom_name(Path::new("/x/Super_Game (EU) [0100ABC][v0].nsp")), "Super Game");
         assert_eq!(clean_rom_name(Path::new("Zelda.xci")), "Zelda");
+    }
+
+    #[test]
+    fn addon_names() {
+        assert!(named_as_addon(Path::new("Game v2.0.8[01006F8002326800][1966080][UPD].nsp")));
+        assert!(named_as_addon(Path::new("Game [0100ABF008969001].nsp")));
+        assert!(!named_as_addon(Path::new("Game [0100ABF008968000][v0].nsp")));
+        assert!(!named_as_addon(Path::new("Update Wars.nsp")));
+    }
+
+    #[test]
+    fn emulator_games() {
+        use crate::nca::tests::{archive, nca, KEY_HEX};
+        let root = std::env::temp_dir().join("gamelib-test-scan");
+        let _ = std::fs::remove_dir_all(&root);
+        let write = |p: &str, bytes: &[u8]| {
+            let p = root.join(p);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, bytes).unwrap();
+        };
+        let (a, b) = (0x0100_0000_0001_2000, 0x0100_0000_0002_4000);
+        write("keys/prod.keys", format!("other = 00\nheader_key = {KEY_HEX}\n").as_bytes());
+        write("roms/a/Game A.nsp", &archive(b"PFS0", &[("a.nca", nca(a, 0, false))]));
+        write("roms/a/Game A patch.nsp", &archive(b"PFS0", &[("a.nca", nca(a, 0, true))]));
+        write("nand/user/Contents/registered/00.nca", &nca(b, 0, false));
+        write("nand/user/Contents/registered/01.nca", &nca(b, 2, false));
+        write("nand/user/Contents/registered/02.nca", &nca(b, 0, true));
+        write("cache/game_list/0100000000024000.appname.txt", "Épée".as_bytes());
+        write("cache/game_list/0100000000024000.jpeg", b"x");
+        let config = format!("[UI]\nPaths\\gamedirs\\1\\path=UserNAND\nPaths\\gamedirs\\2\\path={}\nPaths\\gamedirs\\2\\deep_scan=true\nPaths\\gamedirs\\size=2\n", root.join("roms").display());
+        write("config.ini", config.as_bytes());
+        let games = scan_eglantine(&Dirs { config_file: root.join("config.ini"), cache: root.join("cache"), data: root.clone() });
+        let names: Vec<_> = games.iter().map(|g| (g.id.as_str(), g.name.as_str(), g.icon.is_some())).collect();
+        assert_eq!(names, vec![("eglantine:0100000000024000", "Épée", true), ("eglantine:0100000000012000", "Game A", false)]);
     }
 }

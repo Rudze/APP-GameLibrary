@@ -5,6 +5,7 @@ mod eglantine;
 mod gamepad;
 mod launcher;
 mod model;
+mod nca;
 mod scan;
 mod system;
 mod theme;

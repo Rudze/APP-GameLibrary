@@ -122,7 +122,10 @@ impl App {
         if self.lib.settings.scan_steam {
             added += self.lib.merge_detected("steam:", scan::scan_steam());
         }
-        added += self.lib.merge_detected("eglantine:", scan::scan_eglantine(&self.lib.eglantine.rom_dirs));
+        if self.lib.eglantine.enabled() {
+            let found = scan::scan_eglantine(&eglantine::dirs(&self.lib.eglantine.exe));
+            added += self.lib.merge_detected("eglantine:", found);
+        }
         self.save();
         if added > 0 {
             self.notify(format!("{added} jeu(x) trouvé(s)"));
@@ -874,8 +877,9 @@ impl App {
             .lib
             .eglantine
             .enabled()
-            .then(|| format!("Formats : {}. Config : {}", eglantine::EXTENSIONS, dirs.config_file.display()));
+            .then(|| format!("Config : {}", dirs.config_file.display()));
         let profiles = eglantine::profiles(&dirs.data);
+        let games = self.lib.games.iter().filter(|g| matches!(g.source, Source::Eglantine { .. })).count();
         let mut scan = false;
         let m = Margin::symmetric(10.0, 6.0);
         group(ui, "EGLANTINE", footer.as_deref(), |ui| {
@@ -889,6 +893,7 @@ impl App {
                 if ui.button("Parcourir…").clicked() {
                     if let Some(p) = rfd::FileDialog::new().pick_file() {
                         e.exe = p;
+                        scan = true;
                     }
                 }
             });
@@ -897,28 +902,12 @@ impl App {
                 return;
             }
             separator(ui);
-            ui.label(RichText::new("Dossiers de jeux").font(bold(15.0)).color(LABEL));
-            let mut rm = None;
-            for (i, d) in e.rom_dirs.iter().enumerate() {
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new(d.display().to_string()).color(SECONDARY));
-                    ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
-                        if ui.small_button("Retirer").clicked() {
-                            rm = Some(i);
-                        }
-                    });
-                });
-            }
-            if let Some(i) = rm {
-                e.rom_dirs.remove(i);
-                scan = true;
-            }
-            if ui.button("Ajouter un dossier…").clicked() {
-                if let Some(p) = rfd::FileDialog::new().pick_folder() {
-                    e.rom_dirs.push(p);
-                    scan = true;
-                }
-            }
+            ui.label(RichText::new("Jeux").font(bold(15.0)).color(LABEL));
+            let text = match games {
+                0 => "Aucun jeu trouvé : ajoute-les dans Eglantine et vérifie qu'ils s'y affichent.".to_string(),
+                n => format!("{n} jeu{} dans Eglantine. La liste suit celle de l'émulateur.", if n > 1 { "x" } else { "" }),
+            };
+            ui.label(RichText::new(text).color(SECONDARY));
             separator(ui);
             ui.checkbox(&mut e.fullscreen, "Lancer les jeux en plein écran");
             separator(ui);
@@ -1059,6 +1048,7 @@ impl App {
                 cover: Some(f.cover.trim().to_string()).filter(|c| !c.is_empty()),
                 hidden: false,
                 last_played: None,
+                icon: None,
                 detected: false,
             });
             self.save();

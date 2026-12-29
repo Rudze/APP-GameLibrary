@@ -34,7 +34,7 @@ It is written in **Rust** with **egui** and **SDL3**, in an **Apple-style black*
 ## Features
 
 * ✅ **One page**: every game, sorted by **last launched**
-* ✅ **Eglantine** (Switch 2 emulator, fork of Eden) games found in your games folders
+* ✅ **Eglantine** (Switch 2 emulator, fork of Eden) games: same list, names and icons as in the emulator, without updates and DLC
 * ✅ **"Who's playing?"**: Eglantine user profiles are read from the emulator, the game starts with the chosen one (`-u`)
 * ✅ **Controller setup in the app**: remap the Switch buttons, the config is written to Eglantine (`qt-config.ini`) before each game, one player per connected controller
 * ✅ **Controller hints** shown only when a controller is plugged in
@@ -54,7 +54,8 @@ APP-GameLibrary/
 │   ├── theme.rs      # Apple-style black theme
 │   ├── model.rs      # Games, controller layout, JSON storage
 │   ├── eglantine.rs  # Eglantine folders, profiles and controller config
-│   ├── scan.rs       # Steam and games folder detection
+│   ├── scan.rs       # Steam and Eglantine games detection
+│   ├── nca.rs        # Tells Switch games from updates and DLC
 │   ├── launcher.rs   # Starts Steam, Eglantine and other games
 │   ├── system.rs     # Power actions, start at login, wake / unlock detection
 │   └── gamepad.rs    # Controllers through SDL3

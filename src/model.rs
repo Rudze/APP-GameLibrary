@@ -20,11 +20,14 @@ pub struct Game {
     /// Custom cover: URL or local file path.
     #[serde(default)]
     pub cover: Option<String>,
+    /// Icon found by the detection, used without a custom cover.
+    #[serde(default)]
+    pub icon: Option<PathBuf>,
     #[serde(default)]
     pub hidden: bool,
     #[serde(default)]
     pub last_played: Option<u64>,
-    /// Found by automatic detection (Steam, games folder) rather than added by hand.
+    /// Found by automatic detection (Steam, Eglantine) rather than added by hand.
     #[serde(default)]
     pub detected: bool,
 }
@@ -34,6 +37,9 @@ impl Game {
         let mut v = Vec::new();
         if let Some(c) = self.cover.as_deref().map(str::trim).filter(|c| !c.is_empty()) {
             v.push(to_uri(c));
+        }
+        if let Some(i) = &self.icon {
+            v.push(to_uri(&i.display().to_string()));
         }
         if let Source::Steam { app_id } = self.source {
             let base = format!("https://cdn.cloudflare.steamstatic.com/steam/apps/{app_id}");
@@ -57,8 +63,6 @@ pub struct EglantineSettings {
     /// Eglantine.app (macOS) or eglantine.exe (Windows).
     #[serde(default)]
     pub exe: PathBuf,
-    #[serde(default)]
-    pub rom_dirs: Vec<PathBuf>,
     #[serde(default = "yes")]
     pub fullscreen: bool,
     /// Name of the last Eglantine user who played.
@@ -75,7 +79,7 @@ impl EglantineSettings {
 
 impl Default for EglantineSettings {
     fn default() -> Self {
-        Self { exe: PathBuf::new(), rom_dirs: Vec::new(), fullscreen: true, last_profile: None }
+        Self { exe: PathBuf::new(), fullscreen: true, last_profile: None }
     }
 }
 
@@ -246,14 +250,18 @@ impl Library {
 
     /// Replaces detected games whose id starts with `prefix` with `found`,
     /// keeping user data (cover, hidden, name, last played) of games still present.
+    /// A game is the same if its id or its file is the same.
     pub fn merge_detected(&mut self, prefix: &str, found: Vec<Game>) -> usize {
-        let ids: std::collections::HashSet<_> = found.iter().map(|g| g.id.clone()).collect();
-        self.games.retain(|g| !(g.detected && g.id.starts_with(prefix) && !ids.contains(&g.id)));
+        let same = |a: &Game, b: &Game| a.id == b.id || a.source == b.source;
+        self.games.retain(|g| !(g.detected && g.id.starts_with(prefix) && !found.iter().any(|f| same(f, g))));
         let mut added = 0;
         for g in found {
-            if !self.games.iter().any(|x| x.id == g.id) {
-                self.games.push(g);
-                added += 1;
+            match self.games.iter_mut().find(|x| x.detected && same(x, &g)) {
+                Some(x) => (x.id, x.source, x.icon) = (g.id, g.source, g.icon),
+                None => {
+                    self.games.push(g);
+                    added += 1;
+                }
             }
         }
         added
@@ -262,4 +270,30 @@ impl Library {
 
 pub fn now() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn merge_keeps_user_data() {
+        let game = |id: &str, rom: &str| Game {
+            id: id.into(),
+            name: "Found".into(),
+            source: Source::Eglantine { rom: rom.into() },
+            cover: None,
+            icon: None,
+            hidden: false,
+            last_played: None,
+            detected: true,
+        };
+        // Saved by an older version: the id was the path, and updates were listed as games.
+        let mut lib = Library { games: vec![game("eglantine:a.nsp", "a.nsp"), game("eglantine:update.nsp", "update.nsp")], ..Default::default() };
+        lib.games[0].name = "Renamed".into();
+        lib.games[0].last_played = Some(5);
+        assert_eq!(lib.merge_detected("eglantine:", vec![game("eglantine:01", "a.nsp"), game("eglantine:02", "b.nca")]), 1);
+        let got: Vec<_> = lib.games.iter().map(|g| (g.id.as_str(), g.name.as_str(), g.last_played)).collect();
+        assert_eq!(got, vec![("eglantine:01", "Renamed", Some(5)), ("eglantine:02", "Found", None)]);
+    }
 }
