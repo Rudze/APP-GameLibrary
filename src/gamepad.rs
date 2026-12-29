@@ -19,6 +19,8 @@ pub enum Nav {
     Details,
     Menu,
     Power,
+    PrevTab,
+    NextTab,
 }
 
 /// Players' `[Controls]` values for Eglantine.
@@ -181,6 +183,8 @@ impl Worker {
                         SDL_GAMEPAD_BUTTON_WEST | SDL_GAMEPAD_BUTTON_NORTH => Nav::Details,
                         SDL_GAMEPAD_BUTTON_START => Nav::Menu,
                         SDL_GAMEPAD_BUTTON_BACK => Nav::Power,
+                        SDL_GAMEPAD_BUTTON_LEFT_SHOULDER => Nav::PrevTab,
+                        SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER => Nav::NextTab,
                         _ => continue,
                     });
                 }

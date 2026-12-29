@@ -9,6 +9,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 pub enum Source {
     Steam { app_id: u32 },
     Eglantine { rom: PathBuf },
+    Riot { product: String, patchline: String },
     Manual { exe: PathBuf, #[serde(default)] args: String },
 }
 
@@ -27,7 +28,7 @@ pub struct Game {
     pub hidden: bool,
     #[serde(default)]
     pub last_played: Option<u64>,
-    /// Found by automatic detection (Steam, Eglantine) rather than added by hand.
+    /// Found by a search (Steam, Riot, Eglantine) rather than added by hand.
     #[serde(default)]
     pub detected: bool,
 }
@@ -192,8 +193,6 @@ pub fn default_map() -> BTreeMap<String, PadInput> {
 pub struct Settings {
     #[serde(default)]
     pub start_fullscreen: bool,
-    #[serde(default = "yes")]
-    pub scan_steam: bool,
     /// Start with the computer and come back fullscreen on the games page after sleep / unlock.
     #[serde(default)]
     pub return_home: bool,
@@ -201,7 +200,7 @@ pub struct Settings {
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { start_fullscreen: false, scan_steam: true, return_home: false }
+        Self { start_fullscreen: false, return_home: false }
     }
 }
 

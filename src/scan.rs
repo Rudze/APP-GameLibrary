@@ -1,4 +1,4 @@
-//! Automatic detection: installed Steam games, and the games Eglantine knows about.
+//! Search for installed games: Steam, and the games Eglantine knows about.
 
 use crate::eglantine::{self, Dirs, FolderKind};
 use crate::model::{Game, Source};

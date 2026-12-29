@@ -2,7 +2,7 @@ use crate::eglantine;
 use crate::gamepad::{Nav, Pad};
 use crate::launcher;
 use crate::model::{default_map, now, Game, Library, Source, SWITCH_BUTTONS};
-use crate::scan;
+use crate::{riot, scan};
 use crate::system::{self, Power};
 use crate::theme::*;
 use eframe::egui::{
@@ -23,6 +23,46 @@ const SIDE: f32 = 44.0;
 enum Screen {
     Library,
     Settings,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Tab {
+    Games,
+    Emulator,
+    Controller,
+    General,
+}
+
+const TABS: [(Tab, &str); 4] =
+    [(Tab::Games, "Jeux"), (Tab::Emulator, "Émulateur"), (Tab::Controller, "Manette"), (Tab::General, "Général")];
+
+/// Where games can be searched.
+#[derive(Clone, Copy, PartialEq)]
+enum Store {
+    Steam,
+    Riot,
+    Eglantine,
+}
+
+impl Store {
+    const ALL: [Store; 3] = [Store::Steam, Store::Riot, Store::Eglantine];
+
+    fn label(self) -> &'static str {
+        match self {
+            Store::Steam => "Steam",
+            Store::Riot => "Riot Games",
+            Store::Eglantine => "Eglantine",
+        }
+    }
+
+    /// Start of the ids of its games.
+    fn prefix(self) -> &'static str {
+        match self {
+            Store::Steam => "steam:",
+            Store::Riot => "riot:",
+            Store::Eglantine => "eglantine:",
+        }
+    }
 }
 
 enum Modal {
@@ -55,6 +95,7 @@ pub struct App {
     lib: Library,
     path: PathBuf,
     screen: Screen,
+    tab: Tab,
     selected: usize,
     cols: usize,
     scroll_to_selected: bool,
@@ -80,6 +121,7 @@ impl App {
             lib,
             path,
             screen: Screen::Library,
+            tab: Tab::Games,
             selected: 0,
             cols: 1,
             scroll_to_selected: false,
@@ -91,10 +133,13 @@ impl App {
             resumed,
             quit: false,
         };
-        app.rescan();
         // Debug views for screenshots (see debug_screenshot).
         match std::env::var("GAMELIB_DEBUG_VIEW").as_deref() {
-            Ok("settings") => app.screen = Screen::Settings,
+            Ok(view) if view.starts_with("settings") => {
+                app.screen = Screen::Settings;
+                app.tab = TABS[view[8..].parse::<usize>().unwrap_or(0).min(TABS.len() - 1)].0;
+            }
+            Ok("search") => app.search(&Store::ALL),
             Ok("power") => app.modal = Some(Modal::Power { idx: 0 }),
             Ok("profile") => {
                 if let Some(g) = app.lib.games.first() {
@@ -117,19 +162,30 @@ impl App {
         self.status = Some((msg.into(), Instant::now()));
     }
 
-    fn rescan(&mut self) {
-        let mut added = 0;
-        if self.lib.settings.scan_steam {
-            added += self.lib.merge_detected("steam:", scan::scan_steam());
+    fn store_ready(&self, store: Store) -> bool {
+        match store {
+            Store::Steam => scan::steam_root().is_some(),
+            Store::Riot => riot::client().is_some(),
+            Store::Eglantine => self.lib.eglantine.enabled(),
         }
-        if self.lib.eglantine.enabled() {
-            let found = scan::scan_eglantine(&eglantine::dirs(&self.lib.eglantine.exe));
-            added += self.lib.merge_detected("eglantine:", found);
+    }
+
+    /// Updates the games of these stores: adds the new ones, removes those not installed anymore.
+    fn search(&mut self, stores: &[Store]) {
+        let mut added = 0;
+        for store in stores {
+            let found = match store {
+                Store::Steam => scan::scan_steam(),
+                Store::Riot => riot::scan(),
+                Store::Eglantine => scan::scan_eglantine(&eglantine::dirs(&self.lib.eglantine.exe)),
+            };
+            added += self.lib.merge_detected(store.prefix(), found);
         }
         self.save();
-        if added > 0 {
-            self.notify(format!("{added} jeu(x) trouvé(s)"));
-        }
+        self.notify(match added {
+            0 => "Recherche terminée : aucun nouveau jeu".to_string(),
+            n => format!("{n} {}", if n > 1 { "nouveaux jeux ajoutés" } else { "nouveau jeu ajouté" }),
+        });
     }
 
     /// Games to show: last launched first, then never launched by name.
@@ -248,8 +304,12 @@ impl App {
             return;
         }
         if self.screen == Screen::Settings {
-            if matches!(nav, Nav::Back | Nav::Menu) {
-                self.leave_settings();
+            let i = TABS.iter().position(|(t, _)| *t == self.tab).unwrap_or(0);
+            match nav {
+                Nav::Back | Nav::Menu => self.leave_settings(),
+                Nav::Left | Nav::PrevTab => self.tab = TABS[i.saturating_sub(1)].0,
+                Nav::Right | Nav::NextTab => self.tab = TABS[(i + 1).min(TABS.len() - 1)].0,
+                _ => {}
             }
             return;
         }
@@ -277,7 +337,7 @@ impl App {
                 }
             }
             Nav::Menu => self.screen = Screen::Settings,
-            Nav::Back | Nav::Power => {}
+            Nav::Back | Nav::Power | Nav::PrevTab | Nav::NextTab => {}
         }
         if before != self.selected {
             self.scroll_to_selected = true;
@@ -360,7 +420,7 @@ impl App {
             }
             3 => {
                 if self.lib.games[gi].detected {
-                    self.notify("Jeu détecté automatiquement : utilise « Masquer »");
+                    self.notify("Jeu trouvé par une recherche : utilise « Masquer »");
                 } else {
                     self.lib.games.remove(gi);
                     self.save();
@@ -403,7 +463,6 @@ impl App {
     fn leave_settings(&mut self) {
         self.screen = Screen::Library;
         self.save();
-        self.rescan();
     }
 
     /// While remapping, the next controller press becomes the binding.
@@ -557,7 +616,7 @@ impl App {
                     let hints: &[(&str, &str)] = match (&self.screen, &self.modal) {
                         (_, Some(Modal::Remap { .. })) => &[],
                         (_, Some(Modal::Power { .. })) => &[("B", "Annuler"), ("A", "Valider")],
-                        (Screen::Settings, _) => &[("Select", "Alimentation"), ("B", "Retour")],
+                        (Screen::Settings, _) => &[("Select", "Alimentation"), ("B", "Retour"), ("LB / RB", "Onglet")],
                         (_, Some(Modal::Profile { .. })) => &[("B", "Annuler"), ("A", "Jouer")],
                         (_, Some(_)) => &[("B", "Fermer"), ("A", "Valider")],
                         _ => &[("Select", "Alimentation"), ("Start", "Réglages"), ("X", "Détails"), ("A", "Jouer")],
@@ -582,9 +641,10 @@ impl App {
                 ui.vertical_centered(|ui| {
                     ui.label(RichText::new("Aucun jeu").font(bold(30.0)).color(LABEL));
                     ui.add_space(4.0);
-                    ui.label(RichText::new("Configure Eglantine ou ajoute un jeu dans les Réglages.").size(16.0).color(SECONDARY));
+                    ui.label(RichText::new("Recherche tes jeux ou ajoute-les dans les Réglages.").size(16.0).color(SECONDARY));
                     ui.add_space(16.0);
                     if pill(ui, "Ouvrir les Réglages", true, false).clicked() {
+                        self.tab = Tab::Games;
                         self.screen = Screen::Settings;
                     }
                 });
@@ -751,6 +811,7 @@ impl App {
                             ui.label(RichText::new(&g.name).font(bold(28.0)).color(LABEL));
                             let src = match &g.source {
                                 Source::Steam { app_id } => format!("Steam · {app_id}"),
+                                Source::Riot { product, .. } => format!("Riot Games · {product}"),
                                 Source::Eglantine { rom } => format!("Eglantine · {}", rom.display()),
                                 Source::Manual { exe, .. } => exe.display().to_string(),
                             };
@@ -853,22 +914,83 @@ impl App {
     }
 
     fn settings_ui(&mut self, ctx: &egui::Context) {
+        egui::TopBottomPanel::top("tabs")
+            .frame(egui::Frame::none().fill(BG).inner_margin(Margin::symmetric(SIDE, 8.0)))
+            .show_separator_line(false)
+            .show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 8.0;
+                    for (t, label) in TABS {
+                        if pill(ui, label, self.tab == t, false).clicked() {
+                            self.tab = t;
+                        }
+                    }
+                });
+            });
         egui::CentralPanel::default().frame(egui::Frame::none().fill(BG)).show(ctx, |ui| {
-            egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+            // One scroll position per tab.
+            egui::ScrollArea::vertical().id_salt(self.tab as usize).auto_shrink(false).show(ui, |ui| {
                 ui.vertical_centered(|ui| {
                     ui.set_max_width(760.0);
                     ui.with_layout(egui::Layout::top_down(Align::Min), |ui| {
-                        ui.add_space(10.0);
-                        self.settings_eglantine(ui);
-                        self.settings_controller(ui);
-                        self.settings_other(ui);
-                        self.settings_manual(ui);
-                        self.settings_hidden(ui);
+                        match self.tab {
+                            Tab::Games => {
+                                self.settings_search(ui);
+                                self.settings_manual(ui);
+                                self.settings_hidden(ui);
+                            }
+                            Tab::Emulator => self.settings_eglantine(ui),
+                            Tab::Controller => self.settings_controller(ui),
+                            Tab::General => self.settings_general(ui),
+                        }
                         ui.add_space(40.0);
                     });
                 });
             });
         });
+    }
+
+    /// Games are only searched when asked here.
+    fn settings_search(&mut self, ui: &mut egui::Ui) {
+        let ready = Store::ALL.map(|s| (s, self.store_ready(s)));
+        let mut search = Vec::new();
+        let mut remove = None;
+        group(ui, "RECHERCHER DES JEUX", Some("Rien n'est cherché tout seul : relance une recherche après avoir installé ou supprimé un jeu."), |ui| {
+            for (store, ready) in ready {
+                let count = self.lib.games.iter().filter(|g| g.detected && g.id.starts_with(store.prefix())).count();
+                ui.horizontal(|ui| {
+                    ui.set_min_height(34.0);
+                    ui.label(RichText::new(store.label()).font(bold(15.0)).color(LABEL));
+                    let text = match (ready, count) {
+                        (_, n) if n > 0 => format!("{n} {}", if n > 1 { "jeux" } else { "jeu" }),
+                        (true, _) => "Aucun jeu ajouté".to_string(),
+                        (false, _) if store == Store::Eglantine => "Indique son chemin dans l'onglet Émulateur".to_string(),
+                        (false, _) => "Non installé".to_string(),
+                    };
+                    ui.label(RichText::new(text).color(SECONDARY));
+                    ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
+                        if ui.add_enabled(ready, egui::Button::new("Rechercher")).clicked() {
+                            search.push(store);
+                        }
+                        if count > 0 && ui.button("Retirer").on_hover_text("Enlève ces jeux de la liste, sans les désinstaller").clicked() {
+                            remove = Some(store);
+                        }
+                    });
+                });
+                separator(ui);
+            }
+            if ui.add_enabled(ready.iter().any(|(_, r)| *r), egui::Button::new("Tout rechercher")).clicked() {
+                search = ready.iter().filter(|(_, r)| *r).map(|(s, _)| *s).collect();
+            }
+        });
+        if !search.is_empty() {
+            self.search(&search);
+        }
+        if let Some(store) = remove {
+            self.lib.merge_detected(store.prefix(), Vec::new());
+            self.save();
+            self.notify(format!("Jeux {} retirés de la liste", store.label()));
+        }
     }
 
     fn settings_eglantine(&mut self, ui: &mut egui::Ui) {
@@ -880,7 +1002,6 @@ impl App {
             .then(|| format!("Config : {}", dirs.config_file.display()));
         let profiles = eglantine::profiles(&dirs.data);
         let games = self.lib.games.iter().filter(|g| matches!(g.source, Source::Eglantine { .. })).count();
-        let mut scan = false;
         let m = Margin::symmetric(10.0, 6.0);
         group(ui, "EGLANTINE", footer.as_deref(), |ui| {
             let e = &mut self.lib.eglantine;
@@ -893,7 +1014,6 @@ impl App {
                 if ui.button("Parcourir…").clicked() {
                     if let Some(p) = rfd::FileDialog::new().pick_file() {
                         e.exe = p;
-                        scan = true;
                     }
                 }
             });
@@ -904,8 +1024,8 @@ impl App {
             separator(ui);
             ui.label(RichText::new("Jeux").font(bold(15.0)).color(LABEL));
             let text = match games {
-                0 => "Aucun jeu trouvé : ajoute-les dans Eglantine et vérifie qu'ils s'y affichent.".to_string(),
-                n => format!("{n} jeu{} dans Eglantine. La liste suit celle de l'émulateur.", if n > 1 { "x" } else { "" }),
+                0 => "Aucun jeu ajouté : lance une recherche dans l'onglet Jeux.".to_string(),
+                n => format!("{n} jeu{} dans la liste. Pour l'actualiser : onglet Jeux.", if n > 1 { "x" } else { "" }),
             };
             ui.label(RichText::new(text).color(SECONDARY));
             separator(ui);
@@ -919,9 +1039,6 @@ impl App {
                 ui.label(RichText::new("Avec plusieurs profils, l'app demande « Qui joue ? » avant de lancer un jeu.").size(13.0).color(SECONDARY));
             }
         });
-        if scan {
-            self.rescan();
-        }
     }
 
     fn settings_controller(&mut self, ui: &mut egui::Ui) {
@@ -969,26 +1086,17 @@ impl App {
         }
     }
 
-    fn settings_other(&mut self, ui: &mut egui::Ui) {
+    fn settings_general(&mut self, ui: &mut egui::Ui) {
         let mut autostart = None;
-        group(ui, "GÉNÉRAL", None, |ui| {
-            match scan::steam_root() {
-                Some(p) => ui.label(RichText::new(format!("Steam : {}", p.display())).color(SECONDARY)),
-                None => ui.label(RichText::new("Steam n'est pas installé sur cette machine").color(SECONDARY)),
-            };
-            ui.checkbox(&mut self.lib.settings.scan_steam, "Afficher aussi les jeux Steam");
+        group(ui, "AFFICHAGE ET DÉMARRAGE", None, |ui| {
             ui.checkbox(&mut self.lib.settings.start_fullscreen, "Ouvrir l'app en plein écran (F11)");
+            separator(ui);
             let r = ui.checkbox(
                 &mut self.lib.settings.return_home,
                 "Mode console : lancer l'app au démarrage, et revenir en plein écran sur la page des jeux après la veille ou le déverrouillage",
             );
             if r.changed() {
                 autostart = Some(self.lib.settings.return_home);
-            }
-            ui.add_space(4.0);
-            if ui.button("Rechercher les jeux maintenant").clicked() {
-                self.rescan();
-                self.notify("Recherche terminée");
             }
         });
         if let Some(on) = autostart {

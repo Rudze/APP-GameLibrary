@@ -6,6 +6,7 @@ mod gamepad;
 mod launcher;
 mod model;
 mod nca;
+mod riot;
 mod scan;
 mod system;
 mod theme;

@@ -1,4 +1,4 @@
-//! Starts games: Steam URIs, Eglantine (with an optional user) and executables.
+//! Starts games: Steam URIs, Riot Client, Eglantine (with an optional user) and executables.
 
 use crate::model::{Game, Library, Source};
 use std::path::{Path, PathBuf};
@@ -51,6 +51,10 @@ pub fn eglantine_args(rom: &Path, fullscreen: bool, user: Option<usize>) -> Vec<
 pub fn launch(game: &Game, lib: &Library, user: Option<usize>) -> Result<(), String> {
     match &game.source {
         Source::Steam { app_id } => open_uri(&format!("steam://rungameid/{app_id}")),
+        Source::Riot { product, patchline } => {
+            let client = crate::riot::client().ok_or("Le client Riot n'est pas installé")?;
+            spawn(&client, crate::riot::launch_args(product, patchline))
+        }
         Source::Manual { exe, args } => spawn(exe, split_args(args)),
         Source::Eglantine { rom } => {
             let exe = &lib.eglantine.exe;
