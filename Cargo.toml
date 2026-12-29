@@ -1,6 +1,6 @@
 [package]
 name = "game-library"
-version = "1.0.9"
+version = "1.0.10"
 edition = "2021"
 description = "Ultra simple game launcher for Eglantine, Steam and other games, made for controllers"
 authors = ["Rudy DAVID <contact@rudydavid.fr>"]

@@ -1,3 +1,9 @@
+## [1.0.10](https://github.com/Rudze/APP-GameLibrary/compare/v1.0.9...v1.0.10) (2026-12-29)
+
+### Bug Fixes
+
+* give the controller to the game that was started ([3eee302](https://github.com/Rudze/APP-GameLibrary/commit/3eee302dbbe95231bd3f265fc222455400d6d5cb))
+
 ## [1.0.9](https://github.com/Rudze/APP-GameLibrary/compare/v1.0.8...v1.0.9) (2026-12-29)
 
 ### Bug Fixes
