@@ -2,7 +2,10 @@
 name = "game-library"
 version = "1.0.2"
 edition = "2021"
-description = "Big-picture style game library for macOS and Windows (Steam, emulators with profiles, manual games)"
+description = "Ultra simple game launcher for Eglantine, Steam and other games, made for controllers"
+authors = ["Rudy DAVID <contact@rudydavid.fr>"]
+license = "MIT"
+repository = "https://github.com/Rudze/APP-GameLibrary"
 
 [dependencies]
 eframe = "0.29"
@@ -16,6 +19,21 @@ directories = "5"
 
 [target.'cfg(windows)'.dependencies]
 winreg = "0.52"
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_System_Power", "Win32_System_StationsAndDesktops"] }
+
+[target.'cfg(windows)'.build-dependencies]
+winresource = "0.1"
+
+# Linux .deb (cargo deb)
+[package.metadata.deb]
+maintainer = "Rudy DAVID <contact@rudydavid.fr>"
+section = "games"
+depends = "$auto"
+assets = [
+    ["target/release/game-library", "usr/bin/", "755"],
+    ["packaging/linux/game-library.desktop", "usr/share/applications/", "644"],
+    ["assets/icon.png", "usr/share/icons/hicolor/512x512/apps/game-library.png", "644"],
+]
 
 [profile.release]
 opt-level = 3

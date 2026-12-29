@@ -20,6 +20,7 @@ pub enum Nav {
     Back,
     Details,
     Menu,
+    Power,
 }
 
 struct Sdl {
@@ -162,6 +163,7 @@ impl Worker {
                         Button::B => Nav::Back,
                         Button::X | Button::Y => Nav::Details,
                         Button::Start => Nav::Menu,
+                        Button::Back => Nav::Power,
                         _ => continue,
                     };
                     out.push(n);

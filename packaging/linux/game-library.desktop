@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Game Library
+Comment=Ultra simple game launcher
+Exec=game-library
+Icon=game-library
+Categories=Game;
+Terminal=false

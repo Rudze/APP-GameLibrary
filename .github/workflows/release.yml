@@ -2,7 +2,8 @@ name: Release
 
 # On every push to main, semantic-release reads the commit messages (feat:, fix:...),
 # picks the next version, updates CHANGELOG.md and the Cargo version, then tags and publishes a release.
-# When a new release is created, the Windows and macOS binaries are built and attached to it.
+# When a new release is created, ready-to-install builds are attached to it:
+#   Windows: installer (.exe) + portable zip · Linux: AppImage + .deb · macOS: zipped .app
 on:
   push:
     branches: [main]
@@ -49,17 +50,10 @@ jobs:
             echo "tag=$after" >> "$GITHUB_OUTPUT"
           fi
 
-  binaries:
+  windows:
     needs: release
     if: needs.release.outputs.tag != ''
-    strategy:
-      matrix:
-        include:
-          - os: windows-latest
-            asset: game-library-windows-x64.zip
-          - os: macos-latest
-            asset: game-library-macos-arm64.zip
-    runs-on: ${{ matrix.os }}
+    runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
         with:
@@ -67,14 +61,68 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - run: cargo build --release --locked
-      - name: Package (Windows)
-        if: runner.os == 'Windows'
-        run: Compress-Archive -Path target/release/game-library.exe -DestinationPath ${{ matrix.asset }}
-      - name: Package (macOS)
-        if: runner.os == 'macOS'
-        run: cd target/release && zip ../../${{ matrix.asset }} game-library
+      - name: Installer
+        shell: pwsh
+        env:
+          APP_VERSION: ${{ needs.release.outputs.tag }}
+        run: |
+          $env:APP_VERSION = $env:APP_VERSION.TrimStart('v')
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress }
+          & $iscc packaging\windows\installer.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Compress-Archive -Path target\release\game-library.exe -DestinationPath dist\game-library-windows-x64-portable.zip
       - name: Upload to release
-        run: gh release upload ${{ needs.release.outputs.tag }} ${{ matrix.asset }} --clobber
         shell: bash
+        run: gh release upload ${{ needs.release.outputs.tag }} dist/* --clobber
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  linux:
+    needs: release
+    if: needs.release.outputs.tag != ''
+    # Oldest supported runner: the binary then runs on older distributions too.
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.release.outputs.tag }}
+      - name: System packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgtk-3-dev libxkbcommon-dev libudev-dev libgl1-mesa-dev libfuse2 file
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --release --locked
+      - name: AppImage
+        run: packaging/linux/build-appimage.sh "${TAG#v}"
+        env:
+          TAG: ${{ needs.release.outputs.tag }}
+      - name: Debian package
+        run: |
+          cargo install cargo-deb --locked
+          cargo deb --no-build --output dist/
+      - name: Upload to release
+        run: gh release upload ${{ needs.release.outputs.tag }} dist/* --clobber
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  macos:
+    needs: release
+    if: needs.release.outputs.tag != ''
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.release.outputs.tag }}
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: ./build.sh --no-install
+      - name: Zip the app
+        run: |
+          mkdir -p dist
+          ditto -c -k --keepParent "$HOME/Library/Caches/GameLibrary-build/Game Library.app" dist/game-library-macos-arm64.zip
+      - name: Upload to release
+        run: gh release upload ${{ needs.release.outputs.tag }} dist/* --clobber
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

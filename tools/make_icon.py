@@ -80,6 +80,8 @@ def main():
         os.makedirs(os.path.dirname(out), exist_ok=True)
         subprocess.run(["iconutil", "-c", "icns", iconset, "-o", out], check=True)
     big.resize((512, 512), Image.LANCZOS).save(os.path.join(root, "assets", "icon.png"))
+    # Windows icon (exe + installer)
+    big.save(os.path.join(root, "assets", "icon.ico"), sizes=[(16, 16), (24, 24), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)])
     print("ok", out)
 
 

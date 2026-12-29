@@ -6,6 +6,7 @@ mod gamepad;
 mod launcher;
 mod model;
 mod scan;
+mod system;
 mod theme;
 
 fn main() -> eframe::Result<()> {
@@ -22,7 +23,7 @@ fn main() -> eframe::Result<()> {
             .with_title("Game Library")
             .with_inner_size([1280.0, 800.0])
             .with_min_inner_size([800.0, 500.0])
-            .with_fullscreen(lib.settings.start_fullscreen)
+            .with_fullscreen(lib.settings.start_fullscreen || lib.settings.return_home)
             // macOS: content under a transparent title bar, like native apps.
             .with_fullsize_content_view(true)
             .with_titlebar_shown(false)

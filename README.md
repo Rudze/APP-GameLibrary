@@ -38,6 +38,8 @@ It is written in **Rust** with **egui** and **SDL2**, in an **Apple-style black*
 * ✅ **"Who's playing?"**: Eglantine user profiles are read from the emulator, the game starts with the chosen one (`-u`)
 * ✅ **Controller setup in the app**: remap the Switch buttons, the config is written to Eglantine (`qt-config.ini`) before each game, one player per connected controller
 * ✅ **Controller hints** shown only when a controller is plugged in
+* ✅ **Power menu** (Select button): sleep, restart, shut down, like in Steam Big Picture
+* ✅ **Console mode** (off by default): starts with the computer and comes back fullscreen on the games page after sleep or unlock
 * ✅ Optional **Steam** games and **any app** added by hand
 
 ---
@@ -54,8 +56,10 @@ APP-GameLibrary/
 │   ├── eglantine.rs  # Eglantine folders, profiles and controller config
 │   ├── scan.rs       # Steam and games folder detection
 │   ├── launcher.rs   # Starts Steam, Eglantine and other games
+│   ├── system.rs     # Power actions, start at login, wake / unlock detection
 │   └── gamepad.rs    # Controllers through SDL2
 ├── assets/           # App icon
+├── packaging/        # Windows installer, Linux AppImage and .desktop
 ├── tools/            # Icon generator
 ├── build.sh          # Builds and installs the macOS app
 └── .github/          # Release (semantic-release + binaries) and build workflows
@@ -65,22 +69,27 @@ APP-GameLibrary/
 
 ## Installation
 
-### Requirements
+### Download
 
-* **macOS** or **Windows**
-* **Rust** (stable) and **CMake** to build from source, or a binary from the **Releases** page
-* **Eglantine** installed
+Ready-to-use builds are attached to every **[release](https://github.com/Rudze/APP-GameLibrary/releases/latest)**:
 
-### Setup
+* **Windows**: `game-library-windows-x64-setup.exe` (installer) or `game-library-windows-x64-portable.zip`
+* **Linux**: `game-library-linux-x86_64.AppImage` (any distribution) or `game-library_*_amd64.deb` (Debian / Ubuntu)
+* **macOS**: `game-library-macos-arm64.zip` (Apple Silicon)
+
+### Build from source
+
+* **Rust** (stable) and **CMake**
+* Linux: `libgtk-3-dev libxkbcommon-dev libudev-dev`
 
 ```bash
 git clone https://github.com/Rudze/APP-GameLibrary
 cd APP-GameLibrary
 ./build.sh            # macOS: builds and installs Game Library.app in /Applications
-cargo run --release   # Windows or quick run
+cargo run --release   # Windows / Linux
 ```
 
-Controls: **A** play, **B** back, **X** details, **Start** settings, **F11** fullscreen.
+Controls: **A** play, **B** back, **X** details, **Start** settings, **Select** power menu, **F11** fullscreen.
 
 ---
 

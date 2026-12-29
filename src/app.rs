@@ -3,12 +3,15 @@ use crate::gamepad::{Nav, Pad};
 use crate::launcher;
 use crate::model::{default_map, now, Game, Library, Source, SWITCH_BUTTONS};
 use crate::scan;
+use crate::system::{self, Power};
 use crate::theme::*;
 use eframe::egui::{
     self, load::TexturePoll, Align, Align2, Color32, FontId, Key, Margin, Pos2, Rect, RichText, Sense, SizeHint,
     Stroke, TextureOptions, Vec2,
 };
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 const CARD_W: f32 = 176.0;
@@ -28,7 +31,17 @@ enum Modal {
     Details { game: String, idx: usize, name: String, cover: String },
     /// Waiting for a controller press to map a Switch button.
     Remap { key: String },
+    /// Sleep / restart / shut down, like in Steam Big Picture.
+    Power { idx: usize },
 }
+
+const POWER_ITEMS: [(&str, Option<Power>); 5] = [
+    ("Mettre en veille", Some(Power::Sleep)),
+    ("Redémarrer", Some(Power::Restart)),
+    ("Éteindre", Some(Power::Shutdown)),
+    ("Quitter Game Library", None),
+    ("Annuler", None),
+];
 
 #[derive(Default)]
 struct ManualForm {
@@ -50,6 +63,9 @@ pub struct App {
     status: Option<(String, Instant)>,
     fullscreen: bool,
     form: ManualForm,
+    /// Set by the wake / unlock watcher.
+    resumed: Arc<AtomicBool>,
+    quit: bool,
 }
 
 impl App {
@@ -61,7 +77,9 @@ impl App {
                 lib.eglantine.exe = p;
             }
         }
-        let fullscreen = lib.settings.start_fullscreen;
+        let fullscreen = lib.settings.start_fullscreen || lib.settings.return_home;
+        let resumed = Arc::new(AtomicBool::new(false));
+        system::watch_resume(cc.egui_ctx.clone(), resumed.clone());
         let mut app = Self {
             lib,
             path,
@@ -74,11 +92,14 @@ impl App {
             status: None,
             fullscreen,
             form: ManualForm::default(),
+            resumed,
+            quit: false,
         };
         app.rescan();
         // Debug views for screenshots (see debug_screenshot).
         match std::env::var("GAMELIB_DEBUG_VIEW").as_deref() {
             Ok("settings") => app.screen = Screen::Settings,
+            Ok("power") => app.modal = Some(Modal::Power { idx: 0 }),
             Ok("profile") => {
                 if let Some(g) = app.lib.games.first() {
                     let names = vec!["Rudy".into(), "Léa".into(), "Tom".into()];
@@ -219,6 +240,10 @@ impl App {
             self.modal = self.handle_modal(modal, nav);
             return;
         }
+        if nav == Nav::Power {
+            self.modal = Some(Modal::Power { idx: 0 });
+            return;
+        }
         if self.screen == Screen::Settings {
             if matches!(nav, Nav::Back | Nav::Menu) {
                 self.leave_settings();
@@ -249,7 +274,7 @@ impl App {
                 }
             }
             Nav::Menu => self.screen = Screen::Settings,
-            Nav::Back => {}
+            Nav::Back | Nav::Power => {}
         }
         if before != self.selected {
             self.scroll_to_selected = true;
@@ -292,6 +317,19 @@ impl App {
                 }
                 Some(Modal::Details { game, idx, name, cover })
             }
+            Modal::Power { mut idx } => {
+                match nav {
+                    Nav::Up | Nav::Left => idx = idx.saturating_sub(1),
+                    Nav::Down | Nav::Right => idx = (idx + 1).min(POWER_ITEMS.len() - 1),
+                    Nav::Accept => {
+                        self.power_action(idx);
+                        return None;
+                    }
+                    Nav::Back | Nav::Power => return None,
+                    _ => {}
+                }
+                Some(Modal::Power { idx })
+            }
             // Controller presses are captured in `update`, not used for navigation.
             m @ Modal::Remap { .. } => Some(m),
         }
@@ -332,6 +370,33 @@ impl App {
         Some(Modal::Details { game, idx, name, cover })
     }
 
+    fn power_action(&mut self, idx: usize) {
+        self.save();
+        match POWER_ITEMS.get(idx) {
+            Some((_, Some(action))) => {
+                if let Err(e) = system::power(*action) {
+                    self.notify(format!("Erreur : {e}"));
+                }
+            }
+            Some(("Quitter Game Library", None)) => self.quit = true,
+            _ => {}
+        }
+    }
+
+    /// Back to the games page, fullscreen and in front (after wake / unlock).
+    fn go_home(&mut self, ctx: &egui::Context) {
+        self.screen = Screen::Library;
+        if !matches!(self.modal, Some(Modal::Remap { .. })) {
+            self.modal = None;
+        }
+        self.selected = 0;
+        self.scroll_to_selected = true;
+        self.fullscreen = true;
+        ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+        ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(true));
+        ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+    }
+
     fn leave_settings(&mut self) {
         self.screen = Screen::Library;
         self.save();
@@ -366,6 +431,9 @@ impl eframe::App for App {
     }
 
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        if self.resumed.swap(false, Ordering::SeqCst) && self.lib.settings.return_home {
+            self.go_home(ctx);
+        }
         let navs = self.collect_input(ctx);
         if matches!(self.modal, Some(Modal::Remap { .. })) {
             self.capture_remap(ctx);
@@ -387,6 +455,9 @@ impl eframe::App for App {
         }
         self.modal_ui(ctx);
         self.toast(ctx);
+        if self.quit {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
         debug_screenshot(ctx);
     }
 }
@@ -460,6 +531,9 @@ impl App {
                     ui.label(RichText::new(title).font(bold(28.0)).color(LABEL));
                     ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
                         if self.screen == Screen::Library {
+                            if power_button(ui).clicked() {
+                                self.modal = Some(Modal::Power { idx: 0 });
+                            }
                             if circle_button(ui, "⚙", "Réglages").clicked() {
                                 self.screen = Screen::Settings;
                             }
@@ -479,10 +553,11 @@ impl App {
                 ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
                     let hints: &[(&str, &str)] = match (&self.screen, &self.modal) {
                         (_, Some(Modal::Remap { .. })) => &[],
-                        (Screen::Settings, _) => &[("B", "Retour")],
+                        (_, Some(Modal::Power { .. })) => &[("B", "Annuler"), ("A", "Valider")],
+                        (Screen::Settings, _) => &[("Select", "Alimentation"), ("B", "Retour")],
                         (_, Some(Modal::Profile { .. })) => &[("B", "Annuler"), ("A", "Jouer")],
                         (_, Some(_)) => &[("B", "Fermer"), ("A", "Valider")],
-                        _ => &[("☰", "Réglages"), ("X", "Détails"), ("A", "Jouer")],
+                        _ => &[("Select", "Alimentation"), ("Start", "Réglages"), ("X", "Détails"), ("A", "Jouer")],
                     };
                     for (k, l) in hints {
                         ui.label(RichText::new(*l).size(14.0).color(SECONDARY));
@@ -705,6 +780,21 @@ impl App {
                         }
                     });
                 }
+                Modal::Power { idx } => {
+                    ui.vertical_centered(|ui| {
+                        ui.label(RichText::new("Alimentation").font(bold(26.0)).color(LABEL));
+                        ui.add_space(14.0);
+                        for (i, (label, _)) in POWER_ITEMS.iter().enumerate() {
+                            let r = menu_item(ui, label, i == *idx);
+                            if r.hovered() {
+                                *idx = i;
+                            }
+                            if r.clicked() {
+                                action = Some(i);
+                            }
+                        }
+                    });
+                }
                 Modal::Remap { key } => {
                     let label = SWITCH_BUTTONS.iter().find(|(k, _)| k == key).map(|(_, l)| *l).unwrap_or("");
                     ui.vertical_centered(|ui| {
@@ -729,6 +819,10 @@ impl App {
                 }
                 Modal::Details { game, name, cover, .. } => self.detail_action(game, i, name, cover),
                 Modal::Remap { .. } => None,
+                Modal::Power { .. } => {
+                    self.power_action(i);
+                    None
+                }
             };
         }
         // A modal opened meanwhile (ex: profile picker from "Jouer") wins.
@@ -884,6 +978,7 @@ impl App {
     }
 
     fn settings_other(&mut self, ui: &mut egui::Ui) {
+        let mut autostart = None;
         group(ui, "GÉNÉRAL", None, |ui| {
             match scan::steam_root() {
                 Some(p) => ui.label(RichText::new(format!("Steam : {}", p.display())).color(SECONDARY)),
@@ -891,12 +986,26 @@ impl App {
             };
             ui.checkbox(&mut self.lib.settings.scan_steam, "Afficher aussi les jeux Steam");
             ui.checkbox(&mut self.lib.settings.start_fullscreen, "Ouvrir l'app en plein écran (F11)");
+            let r = ui.checkbox(
+                &mut self.lib.settings.return_home,
+                "Mode console : lancer l'app au démarrage, et revenir en plein écran sur la page des jeux après la veille ou le déverrouillage",
+            );
+            if r.changed() {
+                autostart = Some(self.lib.settings.return_home);
+            }
             ui.add_space(4.0);
             if ui.button("Rechercher les jeux maintenant").clicked() {
                 self.rescan();
                 self.notify("Recherche terminée");
             }
         });
+        if let Some(on) = autostart {
+            match system::set_autostart(on) {
+                Ok(()) => self.notify(if on { "Mode console activé" } else { "Mode console désactivé" }),
+                Err(e) => self.notify(format!("Démarrage auto impossible : {e}")),
+            }
+            self.save();
+        }
     }
 
     fn settings_manual(&mut self, ui: &mut egui::Ui) {

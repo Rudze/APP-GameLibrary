@@ -58,6 +58,16 @@ pub fn find_exe() -> Option<PathBuf> {
             }
         }
     }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        if let Some(b) = directories::BaseDirs::new() {
+            for sub in ["Applications", ".local/bin", "Apps", "Downloads", "Téléchargements"] {
+                dirs.push(b.home_dir().join(sub));
+            }
+        }
+        dirs.push("/opt".into());
+        dirs.push("/usr/bin".into());
+    }
     for d in dirs {
         let Ok(rd) = std::fs::read_dir(&d) else { continue };
         for e in rd.flatten() {
@@ -66,7 +76,7 @@ pub fn find_exe() -> Option<PathBuf> {
                 continue;
             }
             let p = e.path();
-            if name.ends_with(".app") {
+            if name.ends_with(".app") || (cfg!(all(unix, not(target_os = "macos"))) && p.is_file()) {
                 return Some(p);
             }
             for exe in ["eglantine.exe", "Eglantine.exe"] {

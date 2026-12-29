@@ -168,6 +168,36 @@ pub fn circle_button(ui: &mut egui::Ui, icon: &str, tip: &str) -> Response {
     resp.on_hover_text(tip)
 }
 
+/// Round button with a power symbol.
+pub fn power_button(ui: &mut egui::Ui) -> Response {
+    let (rect, resp) = ui.allocate_exact_size(Vec2::splat(36.0), Sense::click());
+    let c = rect.center();
+    ui.painter().circle_filled(c, 18.0, if resp.hovered() { SURFACE3 } else { SURFACE2 });
+    let stroke = Stroke::new(1.8_f32, LABEL);
+    let r = 7.5;
+    // Open circle (gap at the top) + vertical bar.
+    // Angle measured clockwise from the top, leaving a gap of ±40° around the bar.
+    let points: Vec<Pos2> = (0..=40)
+        .map(|i| {
+            let a = (40.0_f32 + 280.0 * i as f32 / 40.0).to_radians();
+            Pos2::new(c.x + a.sin() * r, c.y - a.cos() * r)
+        })
+        .collect();
+    ui.painter().add(egui::Shape::line(points, stroke));
+    ui.painter().line_segment([c - Vec2::new(0.0, 9.0), c - Vec2::new(0.0, 1.5)], stroke);
+    resp.on_hover_text("Alimentation")
+}
+
+/// Full-width menu entry: white when focused.
+pub fn menu_item(ui: &mut egui::Ui, text: &str, focused: bool) -> Response {
+    let galley = ui.painter().layout_no_wrap(text.to_string(), bold(16.0), Color32::PLACEHOLDER);
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(300.0, 46.0), Sense::click());
+    let (fill, color) = if focused { (LABEL, Color32::BLACK) } else if resp.hovered() { (SURFACE3, LABEL) } else { (SURFACE2, LABEL) };
+    ui.painter().rect_filled(rect, 23.0, fill);
+    ui.painter().galley(rect.center() - galley.size() / 2.0, galley, color);
+    resp
+}
+
 /// Small rounded key label for the controller hints.
 pub fn keycap(ui: &mut egui::Ui, key: &str) {
     let galley = ui.painter().layout_no_wrap(key.to_string(), bold(12.0), LABEL);

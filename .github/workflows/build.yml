@@ -1,6 +1,6 @@
 name: Build
 
-# Checks that the app builds and tests pass on Windows and macOS.
+# Checks that the app builds and tests pass on Windows, Linux and macOS.
 on:
   pull_request:
   workflow_dispatch:
@@ -12,11 +12,17 @@ env:
 jobs:
   build:
     strategy:
+      fail-fast: false
       matrix:
-        os: [windows-latest, macos-latest]
+        os: [windows-latest, ubuntu-22.04, macos-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
+      - name: System packages (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgtk-3-dev libxkbcommon-dev libudev-dev libgl1-mesa-dev
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - run: cargo test --locked

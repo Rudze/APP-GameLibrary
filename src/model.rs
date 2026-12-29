@@ -183,11 +183,14 @@ pub struct Settings {
     pub start_fullscreen: bool,
     #[serde(default = "yes")]
     pub scan_steam: bool,
+    /// Start with the computer and come back fullscreen on the games page after sleep / unlock.
+    #[serde(default)]
+    pub return_home: bool,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { start_fullscreen: false, scan_steam: true }
+        Self { start_fullscreen: false, scan_steam: true, return_home: false }
     }
 }
 
