@@ -1,6 +1,7 @@
+use crate::eglantine;
 use crate::gamepad::{Nav, Pad};
 use crate::launcher;
-use crate::model::{now, Emulator, Game, Library, Profile, Source};
+use crate::model::{default_map, now, Game, Library, Source, SWITCH_BUTTONS};
 use crate::scan;
 use crate::theme::*;
 use eframe::egui::{
@@ -15,40 +16,6 @@ const CARD_H: f32 = 264.0;
 const GAP: f32 = 30.0;
 const SIDE: f32 = 44.0;
 
-#[derive(Clone, PartialEq)]
-enum Filter {
-    All,
-    Favorites,
-    Recent,
-    Steam,
-    Emulator(String, String),
-    Manual,
-}
-
-impl Filter {
-    fn label(&self) -> String {
-        match self {
-            Filter::All => "Tous".into(),
-            Filter::Favorites => "Favoris".into(),
-            Filter::Recent => "Récents".into(),
-            Filter::Steam => "Steam".into(),
-            Filter::Emulator(_, name) => name.clone(),
-            Filter::Manual => "Ajoutés".into(),
-        }
-    }
-
-    fn section_title(&self) -> String {
-        match self {
-            Filter::All => "Tous les jeux".into(),
-            Filter::Favorites => "Favoris".into(),
-            Filter::Recent => "Joués récemment".into(),
-            Filter::Steam => "Steam".into(),
-            Filter::Emulator(_, name) => name.clone(),
-            Filter::Manual => "Ajoutés manuellement".into(),
-        }
-    }
-}
-
 #[derive(PartialEq)]
 enum Screen {
     Library,
@@ -56,9 +23,11 @@ enum Screen {
 }
 
 enum Modal {
-    /// "Qui joue ?" before starting an emulator game.
-    Profile { game: String, idx: usize },
+    /// "Qui joue ?": Eglantine users before starting a game.
+    Profile { game: String, idx: usize, names: Vec<String> },
     Details { game: String, idx: usize, name: String, cover: String },
+    /// Waiting for a controller press to map a Switch button.
+    Remap { key: String },
 }
 
 #[derive(Default)]
@@ -73,7 +42,6 @@ pub struct App {
     lib: Library,
     path: PathBuf,
     screen: Screen,
-    filter: usize,
     selected: usize,
     cols: usize,
     scroll_to_selected: bool,
@@ -85,15 +53,19 @@ pub struct App {
 }
 
 impl App {
-    pub fn new(cc: &eframe::CreationContext<'_>, lib: Library, path: PathBuf) -> Self {
+    pub fn new(cc: &eframe::CreationContext<'_>, mut lib: Library, path: PathBuf) -> Self {
         egui_extras::install_image_loaders(&cc.egui_ctx);
         setup(&cc.egui_ctx);
+        if lib.eglantine.exe.as_os_str().is_empty() {
+            if let Some(p) = eglantine::find_exe() {
+                lib.eglantine.exe = p;
+            }
+        }
         let fullscreen = lib.settings.start_fullscreen;
         let mut app = Self {
             lib,
             path,
             screen: Screen::Library,
-            filter: 0,
             selected: 0,
             cols: 1,
             scroll_to_selected: false,
@@ -108,8 +80,9 @@ impl App {
         match std::env::var("GAMELIB_DEBUG_VIEW").as_deref() {
             Ok("settings") => app.screen = Screen::Settings,
             Ok("profile") => {
-                if let Some(g) = app.lib.games.iter().find(|g| matches!(g.source, Source::Emulator { .. })) {
-                    app.modal = Some(Modal::Profile { game: g.id.clone(), idx: 0 });
+                if let Some(g) = app.lib.games.first() {
+                    let names = vec!["Rudy".into(), "Léa".into(), "Tom".into()];
+                    app.modal = Some(Modal::Profile { game: g.id.clone(), idx: 0, names });
                 }
             }
             _ => {}
@@ -132,59 +105,21 @@ impl App {
         if self.lib.settings.scan_steam {
             added += self.lib.merge_detected("steam:", scan::scan_steam());
         }
-        let emus = self.lib.emulators.clone();
-        for emu in &emus {
-            added += self.lib.merge_detected(&format!("emu:{}:", emu.id), scan::scan_emulator(emu));
-        }
+        added += self.lib.merge_detected("eglantine:", scan::scan_eglantine(&self.lib.eglantine.rom_dirs));
         self.save();
         if added > 0 {
-            self.notify(format!("{added} jeu(x) détecté(s)"));
+            self.notify(format!("{added} jeu(x) trouvé(s)"));
         }
     }
 
-    fn filters(&self) -> Vec<Filter> {
-        let mut f = vec![Filter::All, Filter::Favorites, Filter::Recent];
-        if self.lib.games.iter().any(|g| matches!(g.source, Source::Steam { .. })) {
-            f.push(Filter::Steam);
-        }
-        for e in &self.lib.emulators {
-            f.push(Filter::Emulator(e.id.clone(), e.name.clone()));
-        }
-        if self.lib.games.iter().any(|g| matches!(g.source, Source::Manual { .. })) {
-            f.push(Filter::Manual);
-        }
-        f
-    }
-
-    fn current_filter(&self) -> Filter {
-        self.filters().get(self.filter).cloned().unwrap_or(Filter::All)
-    }
-
-    /// Indexes into `lib.games` for the current filter, sorted.
+    /// Games to show: last launched first, then never launched by name.
     fn visible(&self) -> Vec<usize> {
-        let filter = self.current_filter();
-        let mut v: Vec<usize> = self
-            .lib
-            .games
-            .iter()
-            .enumerate()
-            .filter(|(_, g)| !g.hidden)
-            .filter(|(_, g)| match &filter {
-                Filter::All => true,
-                Filter::Favorites => g.favorite,
-                Filter::Recent => g.last_played.is_some(),
-                Filter::Steam => matches!(g.source, Source::Steam { .. }),
-                Filter::Emulator(id, _) => matches!(&g.source, Source::Emulator { emulator_id, .. } if emulator_id == id),
-                Filter::Manual => matches!(g.source, Source::Manual { .. }),
-            })
-            .map(|(i, _)| i)
-            .collect();
         let games = &self.lib.games;
-        if filter == Filter::Recent {
-            v.sort_by_key(|&i| std::cmp::Reverse(games[i].last_played));
-        } else {
-            v.sort_by_key(|&i| (!games[i].favorite, games[i].name.to_lowercase()));
-        }
+        let mut v: Vec<usize> = (0..games.len()).filter(|&i| !games[i].hidden).collect();
+        v.sort_by(|&a, &b| {
+            let (ga, gb) = (&games[a], &games[b]);
+            gb.last_played.cmp(&ga.last_played).then_with(|| ga.name.to_lowercase().cmp(&gb.name.to_lowercase()))
+        });
         v
     }
 
@@ -192,45 +127,54 @@ impl App {
         self.lib.games.iter().position(|g| g.id == id)
     }
 
-    fn source_label(&self, g: &Game) -> String {
-        match &g.source {
-            Source::Steam { .. } => "Steam".to_string(),
-            Source::Emulator { emulator_id, .. } => self.lib.emulator(emulator_id).map(|e| e.name.clone()).unwrap_or_default(),
-            Source::Manual { .. } => "Ajouté manuellement".into(),
-        }
+    fn eglantine_profiles(&self) -> Vec<String> {
+        eglantine::profiles(&eglantine::dirs(&self.lib.eglantine.exe).data)
     }
 
     fn start(&mut self, id: String) {
         let Some(gi) = self.game_idx(&id) else { return };
-        if let Source::Emulator { emulator_id, .. } = &self.lib.games[gi].source {
-            if let Some(emu) = self.lib.emulator(emulator_id) {
-                if !emu.profiles.is_empty() {
-                    let idx = emu
-                        .last_profile
-                        .as_ref()
-                        .and_then(|n| emu.profiles.iter().position(|p| &p.name == n))
-                        .unwrap_or(0);
-                    self.modal = Some(Modal::Profile { game: id, idx });
-                    return;
-                }
+        if matches!(self.lib.games[gi].source, Source::Eglantine { .. }) {
+            let names = self.eglantine_profiles();
+            if names.len() > 1 {
+                let idx = self
+                    .lib
+                    .eglantine
+                    .last_profile
+                    .as_ref()
+                    .and_then(|n| names.iter().position(|p| p == n))
+                    .unwrap_or(0);
+                self.modal = Some(Modal::Profile { game: id, idx, names });
+                return;
             }
         }
         self.launch(&id, None);
     }
 
-    fn launch(&mut self, id: &str, profile: Option<Profile>) {
+    /// `user` = (index, name) of the Eglantine user.
+    fn launch(&mut self, id: &str, user: Option<(usize, String)>) {
         let Some(gi) = self.game_idx(id) else { return };
         let game = self.lib.games[gi].clone();
-        match launcher::launch(&game, &self.lib, profile.as_ref()) {
+        let mut note = String::new();
+        if matches!(game.source, Source::Eglantine { .. }) && self.lib.controls.enabled {
+            let players = self.pad.eglantine_players(&self.lib.controls);
+            if !players.is_empty() {
+                let file = eglantine::dirs(&self.lib.eglantine.exe).config_file;
+                match eglantine::write_controls(&file, &players) {
+                    Ok(()) => note = format!(" · manette{} configurée{}", plural(players.len()), plural(players.len())),
+                    Err(e) => note = format!(" · config manette non écrite ({e})"),
+                }
+            }
+        }
+        match launcher::launch(&game, &self.lib, user.as_ref().map(|u| u.0)) {
             Ok(()) => {
                 self.lib.games[gi].last_played = Some(now());
-                if let (Some(p), Source::Emulator { emulator_id, .. }) = (&profile, &game.source) {
-                    if let Some(e) = self.lib.emulators.iter_mut().find(|e| &e.id == emulator_id) {
-                        e.last_profile = Some(p.name.clone());
-                    }
+                if let Some((_, name)) = &user {
+                    self.lib.eglantine.last_profile = Some(name.clone());
                 }
-                let who = profile.map(|p| format!(" · {}", p.name)).unwrap_or_default();
-                self.notify(format!("Lancement de {}{who}", game.name));
+                let who = user.map(|u| format!(" · {}", u.1)).unwrap_or_default();
+                self.notify(format!("Lancement de {}{who}{note}", game.name));
+                self.selected = 0;
+                self.scroll_to_selected = true;
                 self.save();
             }
             Err(e) => self.notify(format!("Erreur : {e}")),
@@ -250,12 +194,7 @@ impl App {
                     (Key::Enter, Nav::Accept),
                     (Key::Space, Nav::Accept),
                     (Key::Escape, Nav::Back),
-                    (Key::Backspace, Nav::Back),
                     (Key::I, Nav::Details),
-                    (Key::F, Nav::Favorite),
-                    (Key::Q, Nav::PrevTab),
-                    (Key::E, Nav::NextTab),
-                    (Key::Tab, Nav::NextTab),
                 ];
                 for (k, n) in map {
                     if i.key_pressed(k) {
@@ -276,14 +215,14 @@ impl App {
     }
 
     fn handle(&mut self, nav: Nav) {
+        if let Some(modal) = self.modal.take() {
+            self.modal = self.handle_modal(modal, nav);
+            return;
+        }
         if self.screen == Screen::Settings {
             if matches!(nav, Nav::Back | Nav::Menu) {
                 self.leave_settings();
             }
-            return;
-        }
-        if let Some(modal) = self.modal.take() {
-            self.modal = self.handle_modal(modal, nav);
             return;
         }
         let vis = self.visible();
@@ -299,20 +238,9 @@ impl App {
                     self.selected += cols
                 }
             }
-            Nav::PrevTab | Nav::NextTab => {
-                let count = self.filters().len();
-                self.filter = if nav == Nav::NextTab { (self.filter + 1) % count } else { (self.filter + count - 1) % count };
-                self.selected = 0;
-                self.scroll_to_selected = true;
-            }
             Nav::Accept => {
                 if let Some(&gi) = vis.get(self.selected) {
                     self.start(self.lib.games[gi].id.clone());
-                }
-            }
-            Nav::Favorite => {
-                if let Some(&gi) = vis.get(self.selected) {
-                    self.toggle_favorite(gi);
                 }
             }
             Nav::Details => {
@@ -328,11 +256,6 @@ impl App {
         }
     }
 
-    fn toggle_favorite(&mut self, gi: usize) {
-        self.lib.games[gi].favorite = !self.lib.games[gi].favorite;
-        self.save();
-    }
-
     fn open_details(&mut self, gi: usize) {
         let g = &self.lib.games[gi];
         self.modal = Some(Modal::Details {
@@ -345,41 +268,33 @@ impl App {
 
     fn handle_modal(&mut self, modal: Modal, nav: Nav) -> Option<Modal> {
         match modal {
-            Modal::Profile { game, mut idx } => {
-                let profiles = self.profiles_for(&game);
+            Modal::Profile { game, mut idx, names } => {
                 match nav {
                     Nav::Up | Nav::Left => idx = idx.saturating_sub(1),
-                    Nav::Down | Nav::Right => idx = (idx + 1).min(profiles.len().saturating_sub(1)),
+                    Nav::Down | Nav::Right => idx = (idx + 1).min(names.len().saturating_sub(1)),
                     Nav::Accept => {
-                        self.launch(&game, profiles.get(idx).cloned());
+                        let user = names.get(idx).map(|n| (idx, n.clone()));
+                        self.launch(&game, user);
                         return None;
                     }
                     Nav::Back => return None,
                     _ => {}
                 }
-                Some(Modal::Profile { game, idx })
+                Some(Modal::Profile { game, idx, names })
             }
             Modal::Details { game, mut idx, name, cover } => {
-                let actions = DETAIL_ACTIONS.len();
                 match nav {
                     Nav::Up | Nav::Left => idx = idx.saturating_sub(1),
-                    Nav::Down | Nav::Right => idx = (idx + 1).min(actions - 1),
+                    Nav::Down | Nav::Right => idx = (idx + 1).min(DETAIL_ACTIONS.len() - 1),
                     Nav::Accept => return self.detail_action(game, idx, name, cover),
                     Nav::Back | Nav::Details => return None,
                     _ => {}
                 }
                 Some(Modal::Details { game, idx, name, cover })
             }
+            // Controller presses are captured in `update`, not used for navigation.
+            m @ Modal::Remap { .. } => Some(m),
         }
-    }
-
-    fn profiles_for(&self, game_id: &str) -> Vec<Profile> {
-        self.game_idx(game_id)
-            .and_then(|gi| match &self.lib.games[gi].source {
-                Source::Emulator { emulator_id, .. } => self.lib.emulator(emulator_id).map(|e| e.profiles.clone()),
-                _ => None,
-            })
-            .unwrap_or_default()
     }
 
     /// Returns the modal to keep open (if any).
@@ -390,20 +305,19 @@ impl App {
                 self.start(game);
                 return self.modal.take();
             }
-            1 => self.lib.games[gi].favorite = !self.lib.games[gi].favorite,
-            2 => {
+            1 => {
                 let g = &mut self.lib.games[gi];
                 g.name = if name.trim().is_empty() { g.name.clone() } else { name.trim().to_string() };
                 g.cover = Some(cover.trim().to_string()).filter(|c| !c.is_empty());
                 self.notify("Modifications enregistrées");
             }
-            3 => {
+            2 => {
                 self.lib.games[gi].hidden = true;
                 self.notify("Jeu masqué (réaffichable dans Réglages)");
                 self.save();
                 return None;
             }
-            4 => {
+            3 => {
                 if self.lib.games[gi].detected {
                     self.notify("Jeu détecté automatiquement : utilise « Masquer »");
                 } else {
@@ -423,9 +337,28 @@ impl App {
         self.save();
         self.rescan();
     }
+
+    /// While remapping, the next controller press becomes the binding.
+    fn capture_remap(&mut self, ctx: &egui::Context) {
+        let Some(Modal::Remap { key }) = &self.modal else { return };
+        let key = key.clone();
+        if ctx.input(|i| i.key_pressed(Key::Escape)) {
+            self.modal = None;
+            return;
+        }
+        if let Some(input) = self.pad.take_input() {
+            self.lib.controls.map.insert(key, input);
+            self.modal = None;
+            self.save();
+        }
+    }
 }
 
-const DETAIL_ACTIONS: [&str; 6] = ["Jouer", "Favori", "Enregistrer", "Masquer", "Supprimer", "Fermer"];
+const DETAIL_ACTIONS: [&str; 5] = ["▶  Jouer", "Enregistrer", "Masquer", "Supprimer", "Fermer"];
+
+fn plural(n: usize) -> &'static str {
+    if n > 1 { "s" } else { "" }
+}
 
 impl eframe::App for App {
     fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
@@ -433,14 +366,21 @@ impl eframe::App for App {
     }
 
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        for nav in self.collect_input(ctx) {
-            self.handle(nav);
+        let navs = self.collect_input(ctx);
+        if matches!(self.modal, Some(Modal::Remap { .. })) {
+            self.capture_remap(ctx);
+        } else {
+            for nav in navs {
+                self.handle(nav);
+            }
         }
         // Keep polling the controller even without mouse activity.
         ctx.request_repaint_after(Duration::from_millis(33));
 
         self.top_bar(ctx);
-        self.bottom_bar(ctx);
+        if self.pad.available() {
+            self.bottom_bar(ctx);
+        }
         match self.screen {
             Screen::Library => self.library_ui(ctx),
             Screen::Settings => self.settings_ui(ctx),
@@ -473,7 +413,7 @@ fn debug_screenshot(ctx: &egui::Context) {
     });
 }
 
-// ---------- drawing helpers ----------
+// ---------- drawing ----------
 
 fn load(ui: &egui::Ui, uris: &[String]) -> Option<egui::load::SizedTexture> {
     for uri in uris {
@@ -508,40 +448,23 @@ impl App {
         // On macOS the title bar is transparent: leave room for the window buttons.
         let left = if cfg!(target_os = "macos") && !self.fullscreen { 78.0 } else { 0.0 };
         egui::TopBottomPanel::top("top")
-            .frame(egui::Frame::none().fill(BG).inner_margin(Margin { left: SIDE + left, right: SIDE, top: 22.0, bottom: 14.0 }))
+            .frame(egui::Frame::none().fill(BG).inner_margin(Margin { left: SIDE + left, right: SIDE, top: 22.0, bottom: 10.0 }))
             .show_separator_line(false)
             .show(ctx, |ui| {
-                // Drag the window from the empty part of the bar.
                 let drag = ui.interact(ui.max_rect(), ui.id().with("drag"), Sense::click_and_drag());
                 if drag.drag_started() {
                     ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
                 }
                 ui.horizontal(|ui| {
-                    let title = if self.screen == Screen::Library { "Bibliothèque" } else { "Réglages" };
-                    ui.label(RichText::new(title).font(bold(26.0)).color(LABEL));
-                    ui.add_space(28.0);
-                    if self.screen == Screen::Library {
-                        let labels: Vec<String> = self.filters().iter().map(|f| f.label()).collect();
-                        if let Some(i) = segmented(ui, &labels, self.filter) {
-                            self.filter = i;
-                            self.selected = 0;
-                            self.scroll_to_selected = true;
-                        }
-                    }
+                    let title = if self.screen == Screen::Library { "Jeux" } else { "Réglages" };
+                    ui.label(RichText::new(title).font(bold(28.0)).color(LABEL));
                     ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
-                        let fs = if self.fullscreen { "Quitter le plein écran" } else { "Plein écran" };
-                        if circle_button(ui, "🗖", fs).clicked() {
-                            self.toggle_fullscreen(ctx);
-                        }
                         if self.screen == Screen::Library {
                             if circle_button(ui, "⚙", "Réglages").clicked() {
                                 self.screen = Screen::Settings;
                             }
                         } else if pill(ui, "Terminé", true, false).clicked() {
                             self.leave_settings();
-                        }
-                        if self.pad.available() {
-                            ui.label(RichText::new("🎮").size(18.0).color(SECONDARY)).on_hover_text("Manette connectée");
                         }
                     });
                 });
@@ -553,20 +476,19 @@ impl App {
             .frame(egui::Frame::none().fill(BG).inner_margin(Margin::symmetric(SIDE, 14.0)))
             .show_separator_line(false)
             .show(ctx, |ui| {
-                ui.horizontal(|ui| {
-                    ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
-                        let hints: &[(&str, &str)] = match (&self.screen, &self.modal) {
-                            (Screen::Settings, _) => &[("B", "Retour")],
-                            (_, Some(Modal::Profile { .. })) => &[("B", "Annuler"), ("A", "Jouer")],
-                            (_, Some(_)) => &[("B", "Fermer"), ("A", "Valider")],
-                            _ => &[("☰", "Réglages"), ("LB RB", "Catégorie"), ("Y", "Favori"), ("X", "Détails"), ("A", "Jouer")],
-                        };
-                        for (k, l) in hints {
-                            ui.label(RichText::new(*l).size(14.0).color(SECONDARY));
-                            keycap(ui, k);
-                            ui.add_space(14.0);
-                        }
-                    });
+                ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
+                    let hints: &[(&str, &str)] = match (&self.screen, &self.modal) {
+                        (_, Some(Modal::Remap { .. })) => &[],
+                        (Screen::Settings, _) => &[("B", "Retour")],
+                        (_, Some(Modal::Profile { .. })) => &[("B", "Annuler"), ("A", "Jouer")],
+                        (_, Some(_)) => &[("B", "Fermer"), ("A", "Valider")],
+                        _ => &[("☰", "Réglages"), ("X", "Détails"), ("A", "Jouer")],
+                    };
+                    for (k, l) in hints {
+                        ui.label(RichText::new(*l).size(14.0).color(SECONDARY));
+                        keycap(ui, k);
+                        ui.add_space(14.0);
+                    }
                 });
             });
     }
@@ -577,97 +499,26 @@ impl App {
             self.selected = vis.len().saturating_sub(1);
         }
         egui::CentralPanel::default().frame(egui::Frame::none().fill(BG)).show(ctx, |ui| {
-            let Some(&sel_gi) = vis.get(self.selected) else {
-                ui.add_space(ui.available_height() * 0.3);
+            if vis.is_empty() {
+                ui.add_space(ui.available_height() * 0.32);
                 ui.vertical_centered(|ui| {
                     ui.label(RichText::new("Aucun jeu").font(bold(30.0)).color(LABEL));
                     ui.add_space(4.0);
-                    ui.label(
-                        RichText::new("Ajoute un émulateur, un dossier de jeux ou un jeu dans les Réglages.")
-                            .size(16.0)
-                            .color(SECONDARY),
-                    );
+                    ui.label(RichText::new("Choisis le dossier de tes jeux Eglantine dans les Réglages.").size(16.0).color(SECONDARY));
                     ui.add_space(16.0);
                     if pill(ui, "Ouvrir les Réglages", true, false).clicked() {
                         self.screen = Screen::Settings;
                     }
                 });
                 return;
-            };
-
-            self.hero(ui, sel_gi);
-
-            let title = self.current_filter().section_title();
-            egui::Frame::none().inner_margin(Margin { left: SIDE, right: SIDE, top: 6.0, bottom: 0.0 }).show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new(title).font(bold(20.0)).color(LABEL));
-                    ui.label(RichText::new(vis.len().to_string()).size(16.0).color(SECONDARY));
-                });
-            });
+            }
             self.grid(ui, &vis);
         });
     }
 
-    /// Big artwork of the selected game, faded into the black background.
-    fn hero(&mut self, ui: &mut egui::Ui, gi: usize) {
-        let full = ui.max_rect();
-        let h = (full.height() * 0.42).clamp(200.0, 380.0);
-        let rect = Rect::from_min_size(full.min, Vec2::new(full.width(), h));
-        ui.allocate_rect(rect, Sense::hover());
-        let painter = ui.painter_at(rect);
-        let game = self.lib.games[gi].clone();
-
-        if let Some(tex) = load(ui, &game.hero_candidates()) {
-            painter.image(tex.id, rect, cover_uv(tex.size, rect), Color32::WHITE);
-        } else {
-            let (top, _) = name_colors(&game.name);
-            gradient(&painter, rect, top.gamma_multiply(0.5), BG, true);
-        }
-        // Fade to black on the left (for the text) and at the bottom.
-        let left = Rect::from_min_max(rect.min, Pos2::new(rect.left() + rect.width() * 0.7, rect.bottom()));
-        gradient(&painter, left, Color32::from_black_alpha(235), Color32::TRANSPARENT, false);
-        let bottom = Rect::from_min_max(Pos2::new(rect.left(), rect.top() + h * 0.3), rect.max - Vec2::new(0.0, 6.0));
-        gradient(&painter, bottom, Color32::TRANSPARENT, BG, true);
-        painter.rect_filled(Rect::from_min_max(Pos2::new(rect.left(), rect.bottom() - 7.0), rect.max + Vec2::new(0.0, 1.0)), 0.0, BG);
-
-        // Title, details and actions.
-        let x = rect.left() + SIDE;
-        let mut y = rect.bottom() - 150.0;
-        let galley = painter.layout(game.name.clone(), bold(40.0), LABEL, rect.width() * 0.6);
-        let gh = galley.size().y;
-        y -= (gh - 48.0).max(0.0);
-        painter.galley(Pos2::new(x, y), galley, LABEL);
-        y += gh + 6.0;
-        let mut meta = self.source_label(&game);
-        if game.favorite {
-            meta.push_str("  ·  ★ Favori");
-        }
-        if let Source::Emulator { emulator_id, .. } = &game.source {
-            if let Some(n) = self.lib.emulator(emulator_id).map(|e| e.profiles.len()).filter(|n| *n > 0) {
-                meta.push_str(&format!("  ·  {n} profil{}", if n > 1 { "s" } else { "" }));
-            }
-        }
-        painter.text(Pos2::new(x, y), Align2::LEFT_TOP, meta, FontId::proportional(16.0), SECONDARY);
-        y += 36.0;
-
-        let play = paint_pill(ui, Pos2::new(x, y), "▶  Jouer", true, false, "hero_play");
-        let fav_label = if game.favorite { "★  Favori" } else { "☆  Favori" };
-        let fav = paint_pill(ui, Pos2::new(play.rect.right() + 12.0, y), fav_label, false, false, "hero_fav");
-        let det = paint_pill(ui, Pos2::new(fav.rect.right() + 12.0, y), "Détails", false, false, "hero_det");
-        if play.clicked() {
-            self.start(game.id.clone());
-        }
-        if fav.clicked() {
-            self.toggle_favorite(gi);
-        }
-        if det.clicked() {
-            self.open_details(gi);
-        }
-    }
-
     fn grid(&mut self, ui: &mut egui::Ui, vis: &[usize]) {
         egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
-            egui::Frame::none().inner_margin(Margin { left: SIDE, right: SIDE, top: 18.0, bottom: 30.0 }).show(ui, |ui| {
+            egui::Frame::none().inner_margin(Margin { left: SIDE, right: SIDE, top: 24.0, bottom: 30.0 }).show(ui, |ui| {
                 let avail = ui.available_width();
                 self.cols = (((avail + GAP) / (CARD_W + GAP)) as usize).max(1);
                 let moved = ui.input(|i| i.pointer.delta() != Vec2::ZERO);
@@ -741,11 +592,6 @@ impl App {
         if t > 0.0 {
             ui.painter().rect_stroke(scaled, r, Stroke::new(1.5_f32, Color32::from_white_alpha((150.0 * t) as u8)));
         }
-        if game.favorite {
-            let c = scaled.right_top() + Vec2::new(-20.0, 20.0);
-            ui.painter().circle_filled(c, 13.0, Color32::from_black_alpha(150));
-            ui.painter().text(c, Align2::CENTER_CENTER, "★", FontId::proportional(14.0), Color32::from_rgb(255, 214, 10));
-        }
         let label_y = card.bottom() + 12.0 + 10.0 * t;
         let label = Rect::from_min_size(Pos2::new(card.left(), label_y), Vec2::new(CARD_W, 20.0));
         let color = if t > 0.5 { LABEL } else { SECONDARY };
@@ -769,9 +615,8 @@ impl App {
             .order(egui::Order::Foreground)
             .frame(egui::Frame::window(&ctx.style()).fill(SURFACE).inner_margin(Margin::same(32.0)).rounding(24.0).stroke(Stroke::NONE))
             .show(ctx, |ui| match next.as_mut().unwrap() {
-                Modal::Profile { game, idx } => {
+                Modal::Profile { game, idx, names } => {
                     let gname = self.game_idx(game).map(|i| self.lib.games[i].name.clone()).unwrap_or_default();
-                    let profiles = self.profiles_for(game);
                     ui.vertical_centered(|ui| {
                         ui.label(RichText::new("Qui joue ?").font(bold(32.0)).color(LABEL));
                         ui.label(RichText::new(gname).size(16.0).color(SECONDARY));
@@ -779,13 +624,13 @@ impl App {
                     ui.add_space(26.0);
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 26.0;
-                        for (i, p) in profiles.iter().enumerate() {
+                        for (i, name) in names.iter().enumerate() {
                             let (rect, resp) = ui.allocate_exact_size(Vec2::new(130.0, 170.0), Sense::click());
                             let sel = i == *idx;
                             let t = ui.ctx().animate_bool_with_time(egui::Id::new(("prof", i)), sel, 0.16);
                             let c = rect.center_top() + Vec2::new(0.0, 62.0);
                             let rad = 52.0 + 6.0 * t;
-                            let (top, bottom) = name_colors(&p.name);
+                            let (top, bottom) = name_colors(name);
                             if t > 0.0 {
                                 let glow = egui::epaint::Shadow {
                                     offset: Vec2::ZERO,
@@ -800,12 +645,12 @@ impl App {
                             if t > 0.0 {
                                 ui.painter().circle_stroke(c, rad + 5.0, Stroke::new(3.0_f32, Color32::from_white_alpha((255.0 * t) as u8)));
                             }
-                            let initial = p.name.chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_default();
+                            let initial = name.chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_default();
                             ui.painter().text(c, Align2::CENTER_CENTER, initial, bold(46.0), Color32::WHITE);
                             ui.painter().text(
                                 rect.center_bottom() - Vec2::new(0.0, 16.0),
                                 Align2::CENTER_CENTER,
-                                &p.name,
+                                name,
                                 FontId::proportional(17.0),
                                 if sel { LABEL } else { SECONDARY },
                             );
@@ -828,7 +673,7 @@ impl App {
                             ui.label(RichText::new(&g.name).font(bold(28.0)).color(LABEL));
                             let src = match &g.source {
                                 Source::Steam { app_id } => format!("Steam · {app_id}"),
-                                Source::Emulator { rom, .. } => rom.display().to_string(),
+                                Source::Eglantine { rom } => format!("Eglantine · {}", rom.display()),
                                 Source::Manual { exe, .. } => exe.display().to_string(),
                             };
                             ui.label(RichText::new(src).size(13.0).color(SECONDARY));
@@ -850,13 +695,7 @@ impl App {
                     ui.add_space(20.0);
                     ui.horizontal_wrapped(|ui| {
                         for (i, a) in DETAIL_ACTIONS.iter().enumerate() {
-                            let label = match i {
-                                0 => "▶  Jouer",
-                                1 if g.favorite => "★  Retirer des favoris",
-                                1 => "☆  Favori",
-                                _ => a,
-                            };
-                            let r = pill(ui, label, i == *idx, i == 4);
+                            let r = pill(ui, a, i == *idx, i == 3);
                             if r.hovered() {
                                 *idx = i;
                             }
@@ -866,16 +705,30 @@ impl App {
                         }
                     });
                 }
+                Modal::Remap { key } => {
+                    let label = SWITCH_BUTTONS.iter().find(|(k, _)| k == key).map(|(_, l)| *l).unwrap_or("");
+                    ui.vertical_centered(|ui| {
+                        ui.label(RichText::new("🎮").size(40.0).color(LABEL));
+                        ui.add_space(6.0);
+                        ui.label(RichText::new(format!("Bouton « {label} »")).font(bold(26.0)).color(LABEL));
+                        ui.label(RichText::new("Appuie sur le bouton de ta manette à utiliser.").size(16.0).color(SECONDARY));
+                        ui.add_space(18.0);
+                        if pill(ui, "Annuler", false, false).clicked() {
+                            action = Some(0);
+                        }
+                    });
+                }
             });
 
         if let Some(i) = action {
             next = match next.take().unwrap() {
-                Modal::Profile { game, .. } => {
-                    let p = self.profiles_for(&game).get(i).cloned();
-                    self.launch(&game, p);
+                Modal::Profile { game, names, .. } => {
+                    let user = names.get(i).map(|n| (i, n.clone()));
+                    self.launch(&game, user);
                     None
                 }
                 Modal::Details { game, name, cover, .. } => self.detail_action(game, i, name, cover),
+                Modal::Remap { .. } => None,
             };
         }
         // A modal opened meanwhile (ex: profile picker from "Jouer") wins.
@@ -909,8 +762,9 @@ impl App {
                     ui.set_max_width(760.0);
                     ui.with_layout(egui::Layout::top_down(Align::Min), |ui| {
                         ui.add_space(10.0);
-                        self.settings_general(ui);
-                        self.settings_emulators(ui);
+                        self.settings_eglantine(ui);
+                        self.settings_controller(ui);
+                        self.settings_other(ui);
                         self.settings_manual(ui);
                         self.settings_hidden(ui);
                         ui.add_space(40.0);
@@ -920,14 +774,123 @@ impl App {
         });
     }
 
-    fn settings_general(&mut self, ui: &mut egui::Ui) {
+    fn settings_eglantine(&mut self, ui: &mut egui::Ui) {
+        let dirs = eglantine::dirs(&self.lib.eglantine.exe);
+        let footer = format!("Formats : {}. Config : {}", eglantine::EXTENSIONS, dirs.config_file.display());
+        let profiles = eglantine::profiles(&dirs.data);
+        let mut scan = false;
+        let m = Margin::symmetric(10.0, 6.0);
+        group(ui, "EGLANTINE", Some(&footer), |ui| {
+            let e = &mut self.lib.eglantine;
+            ui.label(RichText::new("Application").font(bold(15.0)).color(LABEL));
+            ui.horizontal(|ui| {
+                let mut s = e.exe.display().to_string();
+                if ui.add(egui::TextEdit::singleline(&mut s).hint_text("Eglantine.app / eglantine.exe").desired_width(470.0).margin(m)).changed() {
+                    e.exe = PathBuf::from(s);
+                }
+                if ui.button("Parcourir…").clicked() {
+                    if let Some(p) = rfd::FileDialog::new().pick_file() {
+                        e.exe = p;
+                    }
+                }
+                if ui.button("Détecter").clicked() {
+                    if let Some(p) = eglantine::find_exe() {
+                        e.exe = p;
+                    }
+                }
+            });
+            separator(ui);
+            ui.label(RichText::new("Dossiers de jeux").font(bold(15.0)).color(LABEL));
+            let mut rm = None;
+            for (i, d) in e.rom_dirs.iter().enumerate() {
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(d.display().to_string()).color(SECONDARY));
+                    ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
+                        if ui.small_button("Retirer").clicked() {
+                            rm = Some(i);
+                        }
+                    });
+                });
+            }
+            if let Some(i) = rm {
+                e.rom_dirs.remove(i);
+                scan = true;
+            }
+            if ui.button("Ajouter un dossier…").clicked() {
+                if let Some(p) = rfd::FileDialog::new().pick_folder() {
+                    e.rom_dirs.push(p);
+                    scan = true;
+                }
+            }
+            separator(ui);
+            ui.checkbox(&mut e.fullscreen, "Lancer les jeux en plein écran");
+            separator(ui);
+            ui.label(RichText::new("Profils").font(bold(15.0)).color(LABEL));
+            if profiles.is_empty() {
+                ui.label(RichText::new("Aucun profil trouvé : crée-les dans Eglantine.").color(SECONDARY));
+            } else {
+                ui.label(RichText::new(profiles.join("  ·  ")).color(LABEL));
+                ui.label(RichText::new("Avec plusieurs profils, l'app demande « Qui joue ? » avant de lancer un jeu.").size(13.0).color(SECONDARY));
+            }
+        });
+        if scan {
+            self.rescan();
+        }
+    }
+
+    fn settings_controller(&mut self, ui: &mut egui::Ui) {
+        let names = self.pad.names();
+        let mut remap = None;
+        let mut reset = false;
+        group(
+            ui,
+            "MANETTE",
+            Some("Avant chaque jeu Eglantine, cette config est écrite pour chaque manette branchée (joueur 1, 2…). Une sauvegarde de la config d'origine est gardée."),
+            |ui| {
+                if names.is_empty() {
+                    ui.label(RichText::new("Aucune manette branchée").color(SECONDARY));
+                } else {
+                    for (i, n) in names.iter().enumerate() {
+                        ui.label(RichText::new(format!("Joueur {} : {n}", i + 1)).color(LABEL));
+                    }
+                }
+                ui.checkbox(&mut self.lib.controls.enabled, "Envoyer la config manette à Eglantine");
+                separator(ui);
+                egui::Grid::new("mapping").num_columns(3).spacing([24.0, 8.0]).min_col_width(140.0).show(ui, |ui| {
+                    for (key, label) in SWITCH_BUTTONS {
+                        ui.label(RichText::new(label).font(bold(15.0)).color(LABEL));
+                        let current = self.lib.controls.map.get(key).map(|i| i.label()).unwrap_or_else(|| "—".into());
+                        ui.label(RichText::new(current).color(SECONDARY));
+                        if ui.small_button("Changer").clicked() {
+                            remap = Some(key.to_string());
+                        }
+                        ui.end_row();
+                    }
+                });
+                ui.add_space(6.0);
+                if ui.button("Rétablir par défaut").clicked() {
+                    reset = true;
+                }
+            },
+        );
+        if let Some(key) = remap {
+            self.pad.clear_input();
+            self.modal = Some(Modal::Remap { key });
+        }
+        if reset {
+            self.lib.controls.map = default_map();
+            self.save();
+        }
+    }
+
+    fn settings_other(&mut self, ui: &mut egui::Ui) {
         group(ui, "GÉNÉRAL", None, |ui| {
             match scan::steam_root() {
-                Some(p) => ui.label(RichText::new(format!("Steam détecté : {}", p.display())).color(SECONDARY)),
+                Some(p) => ui.label(RichText::new(format!("Steam : {}", p.display())).color(SECONDARY)),
                 None => ui.label(RichText::new("Steam n'est pas installé sur cette machine").color(SECONDARY)),
             };
-            ui.checkbox(&mut self.lib.settings.scan_steam, "Détecter automatiquement les jeux Steam");
-            ui.checkbox(&mut self.lib.settings.start_fullscreen, "Démarrer en plein écran");
+            ui.checkbox(&mut self.lib.settings.scan_steam, "Afficher aussi les jeux Steam");
+            ui.checkbox(&mut self.lib.settings.start_fullscreen, "Ouvrir l'app en plein écran (F11)");
             ui.add_space(4.0);
             if ui.button("Rechercher les jeux maintenant").clicked() {
                 self.rescan();
@@ -936,56 +899,18 @@ impl App {
         });
     }
 
-    fn settings_emulators(&mut self, ui: &mut egui::Ui) {
-        let mut remove = None;
-        let mut scan_one = None;
-        let note = "Arguments : {rom} = chemin du jeu, {rom_dir} = son dossier. Arguments de profil : ajoutés quand un joueur est choisi, {profile} = valeur du profil.";
-        if self.lib.emulators.is_empty() {
-            group(ui, "ÉMULATEURS", Some(note), |ui| {
-                ui.label(RichText::new("Aucun émulateur").color(SECONDARY));
-            });
-        }
-        let count = self.lib.emulators.len();
-        for (i, emu) in self.lib.emulators.iter_mut().enumerate() {
-            let header = if i == 0 { "ÉMULATEURS" } else { "" };
-            let footer = if i + 1 == count { Some(note) } else { None };
-            group(ui, header, footer, |ui| {
-                egui::CollapsingHeader::new(RichText::new(&emu.name).font(bold(17.0)).color(LABEL))
-                    .id_salt(&emu.id)
-                    .show(ui, |ui| emulator_form(ui, emu, &mut remove, &mut scan_one, i));
-            });
-        }
-        if ui.button("Ajouter un émulateur").clicked() {
-            self.lib.emulators.push(Emulator::new());
-        }
-        ui.add_space(20.0);
-        if let Some(i) = scan_one {
-            let emu = self.lib.emulators[i].clone();
-            let found = scan::scan_emulator(&emu);
-            let total = found.len();
-            self.lib.merge_detected(&format!("emu:{}:", emu.id), found);
-            self.save();
-            self.notify(format!("{} : {total} jeu(x) trouvé(s)", emu.name));
-        }
-        if let Some(i) = remove {
-            let id = self.lib.emulators.remove(i).id;
-            self.lib.games.retain(|g| !matches!(&g.source, Source::Emulator { emulator_id, .. } if *emulator_id == id));
-            self.filter = 0;
-            self.save();
-        }
-    }
-
     fn settings_manual(&mut self, ui: &mut egui::Ui) {
         let mut add = false;
+        let m = Margin::symmetric(10.0, 6.0);
         group(ui, "AJOUTER UN JEU", Some("N'importe quelle application ou exécutable."), |ui| {
             let f = &mut self.form;
             egui::Grid::new("manual").num_columns(2).spacing([16.0, 10.0]).show(ui, |ui| {
                 ui.label("Nom");
-                ui.add(egui::TextEdit::singleline(&mut f.name).desired_width(440.0).margin(Margin::symmetric(10.0, 6.0)));
+                ui.add(egui::TextEdit::singleline(&mut f.name).desired_width(440.0).margin(m));
                 ui.end_row();
                 ui.label("Application");
                 ui.horizontal(|ui| {
-                    ui.add(egui::TextEdit::singleline(&mut f.exe).desired_width(340.0).margin(Margin::symmetric(10.0, 6.0)));
+                    ui.add(egui::TextEdit::singleline(&mut f.exe).desired_width(340.0).margin(m));
                     if ui.button("Parcourir…").clicked() {
                         if let Some(p) = rfd::FileDialog::new().pick_file() {
                             if f.name.is_empty() {
@@ -997,16 +922,11 @@ impl App {
                 });
                 ui.end_row();
                 ui.label("Arguments");
-                ui.add(egui::TextEdit::singleline(&mut f.args).desired_width(440.0).margin(Margin::symmetric(10.0, 6.0)));
+                ui.add(egui::TextEdit::singleline(&mut f.args).desired_width(440.0).margin(m));
                 ui.end_row();
                 ui.label("Jaquette");
                 ui.horizontal(|ui| {
-                    ui.add(
-                        egui::TextEdit::singleline(&mut f.cover)
-                            .hint_text("URL ou fichier image")
-                            .desired_width(340.0)
-                            .margin(Margin::symmetric(10.0, 6.0)),
-                    );
+                    ui.add(egui::TextEdit::singleline(&mut f.cover).hint_text("URL ou fichier image").desired_width(340.0).margin(m));
                     if ui.button("Parcourir…").clicked() {
                         if let Some(p) = rfd::FileDialog::new().add_filter("Image", &["png", "jpg", "jpeg", "webp"]).pick_file() {
                             f.cover = p.display().to_string();
@@ -1025,7 +945,6 @@ impl App {
                 name: f.name.trim().to_string(),
                 source: Source::Manual { exe: PathBuf::from(f.exe.trim()), args: f.args },
                 cover: Some(f.cover.trim().to_string()).filter(|c| !c.is_empty()),
-                favorite: false,
                 hidden: false,
                 last_played: None,
                 detected: false,
@@ -1057,96 +976,4 @@ impl App {
             self.save();
         }
     }
-}
-
-fn emulator_form(ui: &mut egui::Ui, emu: &mut Emulator, remove: &mut Option<usize>, scan_one: &mut Option<usize>, i: usize) {
-    ui.add_space(6.0);
-    let m = Margin::symmetric(10.0, 6.0);
-    egui::Grid::new(("emu", &emu.id)).num_columns(2).spacing([16.0, 10.0]).show(ui, |ui| {
-        ui.label("Nom");
-        ui.add(egui::TextEdit::singleline(&mut emu.name).desired_width(420.0).margin(m));
-        ui.end_row();
-
-        ui.label("Application");
-        ui.horizontal(|ui| {
-            let mut s = emu.exe.display().to_string();
-            if ui.add(egui::TextEdit::singleline(&mut s).desired_width(320.0).margin(m)).changed() {
-                emu.exe = PathBuf::from(s);
-            }
-            if ui.button("Parcourir…").clicked() {
-                if let Some(p) = rfd::FileDialog::new().pick_file() {
-                    emu.exe = p;
-                }
-            }
-        });
-        ui.end_row();
-
-        ui.label("Arguments");
-        ui.add(egui::TextEdit::singleline(&mut emu.args).hint_text("{rom}").desired_width(420.0).margin(m));
-        ui.end_row();
-
-        ui.label("Arguments de profil");
-        ui.add(egui::TextEdit::singleline(&mut emu.profile_args).hint_text("ex : --profile {profile}").desired_width(420.0).margin(m));
-        ui.end_row();
-
-        ui.label("Extensions");
-        ui.add(egui::TextEdit::singleline(&mut emu.extensions).hint_text("ex : nsp, xci, iso").desired_width(420.0).margin(m));
-        ui.end_row();
-    });
-
-    separator(ui);
-    ui.label(RichText::new("Dossiers de jeux").font(bold(15.0)).color(LABEL));
-    let mut rm_dir = None;
-    for (d, dir) in emu.rom_dirs.iter().enumerate() {
-        ui.horizontal(|ui| {
-            ui.label(RichText::new(dir.display().to_string()).color(SECONDARY));
-            ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
-                if ui.small_button("Retirer").clicked() {
-                    rm_dir = Some(d);
-                }
-            });
-        });
-    }
-    if let Some(d) = rm_dir {
-        emu.rom_dirs.remove(d);
-    }
-    if ui.button("Ajouter un dossier…").clicked() {
-        if let Some(p) = rfd::FileDialog::new().pick_folder() {
-            emu.rom_dirs.push(p);
-        }
-    }
-
-    separator(ui);
-    ui.label(RichText::new("Profils joueurs").font(bold(15.0)).color(LABEL));
-    ui.label(
-        RichText::new("Avec au moins un profil, l'app demande « Qui joue ? » avant de lancer un jeu de cet émulateur.")
-            .size(13.0)
-            .color(SECONDARY),
-    );
-    let mut rm_prof = None;
-    for (p, prof) in emu.profiles.iter_mut().enumerate() {
-        ui.horizontal(|ui| {
-            ui.add(egui::TextEdit::singleline(&mut prof.name).hint_text("Nom affiché").desired_width(180.0).margin(m));
-            ui.add(egui::TextEdit::singleline(&mut prof.value).hint_text("Valeur {profile} (sinon le nom)").desired_width(260.0).margin(m));
-            if ui.small_button("Retirer").clicked() {
-                rm_prof = Some(p);
-            }
-        });
-    }
-    if let Some(p) = rm_prof {
-        emu.profiles.remove(p);
-    }
-    if ui.button("Ajouter un profil").clicked() {
-        emu.profiles.push(Profile { name: format!("Joueur {}", emu.profiles.len() + 1), value: String::new() });
-    }
-
-    separator(ui);
-    ui.horizontal(|ui| {
-        if ui.button("Rechercher les jeux").clicked() {
-            *scan_one = Some(i);
-        }
-        if ui.button(RichText::new("Supprimer l'émulateur").color(DESTRUCTIVE)).clicked() {
-            *remove = Some(i);
-        }
-    });
 }

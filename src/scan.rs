@@ -1,6 +1,6 @@
 //! Automatic detection: installed Steam games and emulator ROM folders.
 
-use crate::model::{Emulator, Game, Source};
+use crate::model::{Game, Source};
 use std::path::{Path, PathBuf};
 
 /// Steam root folder for the current OS, if installed.
@@ -110,7 +110,6 @@ pub fn scan_steam() -> Vec<Game> {
                 name: title,
                 source: Source::Steam { app_id: id },
                 cover: None,
-                favorite: false,
                 hidden: false,
                 last_played: None,
                 detected: true,
@@ -159,23 +158,20 @@ fn matches_ext(p: &Path, exts: &[String]) -> bool {
     p.extension().map(|e| exts.contains(&e.to_string_lossy().to_lowercase())).unwrap_or(false)
 }
 
-pub fn scan_emulator(emu: &Emulator) -> Vec<Game> {
-    let exts = emu.extension_list();
-    if exts.is_empty() {
-        return Vec::new();
-    }
+/// Games in the Eglantine games folders.
+pub fn scan_eglantine(dirs: &[PathBuf]) -> Vec<Game> {
+    let exts: Vec<String> = crate::eglantine::EXTENSIONS.split(", ").map(String::from).collect();
     let mut roms = Vec::new();
-    for d in &emu.rom_dirs {
+    for d in dirs {
         walk(d, &exts, 3, &mut roms);
     }
     roms.sort();
     roms.into_iter()
         .map(|rom| Game {
-            id: format!("emu:{}:{}", emu.id, rom.display()),
+            id: format!("eglantine:{}", rom.display()),
             name: clean_rom_name(&rom),
-            source: Source::Emulator { emulator_id: emu.id.clone(), rom },
+            source: Source::Eglantine { rom },
             cover: None,
-            favorite: false,
             hidden: false,
             last_played: None,
             detected: true,

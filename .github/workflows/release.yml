@@ -12,6 +12,10 @@ permissions:
   issues: write
   pull-requests: write
 
+# SDL2 is built from source (bundled); its CMake files need this with CMake 4.
+env:
+  CMAKE_POLICY_VERSION_MINIMUM: "3.5"
+
 jobs:
   release:
     runs-on: ubuntu-latest

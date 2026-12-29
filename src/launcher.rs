@@ -1,6 +1,6 @@
-//! Starts games: Steam URIs, emulators (with optional player profile) and executables.
+//! Starts games: Steam URIs, Eglantine (with an optional user) and executables.
 
-use crate::model::{Game, Library, Profile, Source};
+use crate::model::{Game, Library, Source};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -33,32 +33,31 @@ pub fn split_args(s: &str) -> Vec<String> {
     out
 }
 
-fn substitute(tokens: Vec<String>, rom: &Path, profile: Option<&Profile>) -> Vec<String> {
-    let rom_s = rom.to_string_lossy();
-    let rom_dir = rom.parent().map(|p| p.to_string_lossy().to_string()).unwrap_or_default();
-    let prof = profile.map(|p| p.value().to_string()).unwrap_or_default();
-    tokens
-        .into_iter()
-        .map(|t| t.replace("{rom}", &rom_s).replace("{rom_dir}", &rom_dir).replace("{profile}", &prof))
-        .collect()
+/// Eglantine arguments: `[-f] [-u <user index>] -g <game>`.
+pub fn eglantine_args(rom: &Path, fullscreen: bool, user: Option<usize>) -> Vec<String> {
+    let mut a = Vec::new();
+    if fullscreen {
+        a.push("-f".to_string());
+    }
+    if let Some(u) = user {
+        a.push("-u".into());
+        a.push(u.to_string());
+    }
+    a.push("-g".into());
+    a.push(rom.to_string_lossy().to_string());
+    a
 }
 
-pub fn launch(game: &Game, lib: &Library, profile: Option<&Profile>) -> Result<(), String> {
+pub fn launch(game: &Game, lib: &Library, user: Option<usize>) -> Result<(), String> {
     match &game.source {
         Source::Steam { app_id } => open_uri(&format!("steam://rungameid/{app_id}")),
-        Source::Manual { exe, args } => spawn(exe, split_args(args), None),
-        Source::Emulator { emulator_id, rom } => {
-            let emu = lib.emulator(emulator_id).ok_or("Émulateur introuvable (supprimé ?)")?;
-            if emu.exe.as_os_str().is_empty() {
-                return Err(format!("Chemin de {} non configuré", emu.name));
+        Source::Manual { exe, args } => spawn(exe, split_args(args)),
+        Source::Eglantine { rom } => {
+            let exe = &lib.eglantine.exe;
+            if exe.as_os_str().is_empty() {
+                return Err("Eglantine n'est pas configuré (Réglages)".into());
             }
-            let mut args = Vec::new();
-            if profile.is_some() && !emu.profile_args.trim().is_empty() {
-                args.extend(substitute(split_args(&emu.profile_args), rom, profile));
-            }
-            let tpl = if emu.args.trim().is_empty() { "{rom}" } else { emu.args.as_str() };
-            args.extend(substitute(split_args(tpl), rom, profile));
-            spawn(&emu.exe, args, profile.map(|p| p.value().to_string()))
+            spawn(exe, eglantine_args(rom, lib.eglantine.fullscreen, user))
         }
     }
 }
@@ -104,7 +103,7 @@ fn resolve_exe(exe: &Path) -> PathBuf {
     exe.to_path_buf()
 }
 
-fn spawn(exe: &Path, args: Vec<String>, profile: Option<String>) -> Result<(), String> {
+fn spawn(exe: &Path, args: Vec<String>) -> Result<(), String> {
     let bin = resolve_exe(exe);
     if !bin.exists() {
         return Err(format!("Introuvable : {}", exe.display()));
@@ -113,9 +112,6 @@ fn spawn(exe: &Path, args: Vec<String>, profile: Option<String>) -> Result<(), S
     cmd.args(&args);
     if let Some(dir) = exe.parent() {
         cmd.current_dir(dir);
-    }
-    if let Some(p) = profile {
-        cmd.env("GAMELIB_PROFILE", p);
     }
     cmd.spawn().map(|_| ()).map_err(|e| format!("{}: {e}", bin.display()))
 }
@@ -126,14 +122,13 @@ mod tests {
 
     #[test]
     fn split() {
-        assert_eq!(split_args(r#"-f --user "Mon Profil" {rom}"#), vec!["-f", "--user", "Mon Profil", "{rom}"]);
+        assert_eq!(split_args(r#"-f --user "Mon Profil" x"#), vec!["-f", "--user", "Mon Profil", "x"]);
         assert_eq!(split_args(""), Vec::<String>::new());
     }
 
     #[test]
-    fn subst() {
-        let p = Profile { name: "Rudy".into(), value: String::new() };
-        let r = substitute(split_args("--profile {profile} {rom}"), Path::new("/g/a b.nsp"), Some(&p));
-        assert_eq!(r, vec!["--profile", "Rudy", "/g/a b.nsp"]);
+    fn eglantine() {
+        assert_eq!(eglantine_args(Path::new("/g/a b.nsp"), true, Some(1)), vec!["-f", "-u", "1", "-g", "/g/a b.nsp"]);
+        assert_eq!(eglantine_args(Path::new("/g/a.xci"), false, None), vec!["-g", "/g/a.xci"]);
     }
 }

@@ -161,63 +161,11 @@ pub fn pill(ui: &mut egui::Ui, text: &str, primary: bool, destructive: bool) -> 
     resp
 }
 
-/// Same as [`pill`] but at an absolute position (over artwork).
-pub fn paint_pill(ui: &egui::Ui, pos: Pos2, text: &str, primary: bool, destructive: bool, id: &str) -> Response {
-    let (size, galley) = pill_size(ui, text);
-    let rect = Rect::from_min_size(pos, size);
-    let resp = ui.interact(rect, ui.id().with(id), Sense::click());
-    if !primary {
-        // Translucent material over the artwork.
-        let fill = if resp.hovered() { Color32::from_white_alpha(70) } else { Color32::from_white_alpha(40) };
-        ui.painter().rect_filled(rect, rect.height() / 2.0, fill);
-        ui.painter().galley(rect.center() - galley.size() / 2.0, galley, if destructive { DESTRUCTIVE } else { LABEL });
-    } else {
-        draw_pill(ui, rect, galley, true, false, resp.hovered());
-    }
-    resp
-}
-
 pub fn circle_button(ui: &mut egui::Ui, icon: &str, tip: &str) -> Response {
     let (rect, resp) = ui.allocate_exact_size(Vec2::splat(36.0), Sense::click());
     ui.painter().circle_filled(rect.center(), 18.0, if resp.hovered() { SURFACE3 } else { SURFACE2 });
     ui.painter().text(rect.center(), Align2::CENTER_CENTER, icon, FontId::proportional(16.0), LABEL);
     resp.on_hover_text(tip)
-}
-
-/// iOS-style segmented control with a sliding selection.
-pub fn segmented(ui: &mut egui::Ui, items: &[String], selected: usize) -> Option<usize> {
-    let font = FontId::proportional(14.0);
-    let h = 34.0;
-    let pad = 16.0;
-    let widths: Vec<f32> = items
-        .iter()
-        .map(|t| ui.painter().layout_no_wrap(t.clone(), font.clone(), LABEL).size().x + pad * 2.0)
-        .collect();
-    let total: f32 = widths.iter().sum::<f32>() + 6.0;
-    let (rect, _) = ui.allocate_exact_size(Vec2::new(total, h), Sense::hover());
-    ui.painter().rect_filled(rect, h / 2.0, SURFACE);
-
-    let sel_x = rect.left() + 3.0 + widths.iter().take(selected).sum::<f32>();
-    let sel_w = widths.get(selected).copied().unwrap_or(0.0);
-    let id = ui.id().with("segmented");
-    let x = ui.ctx().animate_value_with_time(id.with("x"), sel_x, 0.18);
-    let w = ui.ctx().animate_value_with_time(id.with("w"), sel_w, 0.18);
-    let pill = Rect::from_min_size(Pos2::new(x, rect.top() + 3.0), Vec2::new(w, h - 6.0));
-    ui.painter().rect_filled(pill, (h - 6.0) / 2.0, SURFACE3);
-
-    let mut clicked = None;
-    let mut cx = rect.left() + 3.0;
-    for (i, t) in items.iter().enumerate() {
-        let r = Rect::from_min_size(Pos2::new(cx, rect.top() + 3.0), Vec2::new(widths[i], h - 6.0));
-        let resp = ui.interact(r, id.with(i), Sense::click());
-        let color = if i == selected || resp.hovered() { LABEL } else { SECONDARY };
-        ui.painter().text(r.center(), Align2::CENTER_CENTER, t, font.clone(), color);
-        if resp.clicked() {
-            clicked = Some(i);
-        }
-        cx += widths[i];
-    }
-    clicked
 }
 
 /// Small rounded key label for the controller hints.

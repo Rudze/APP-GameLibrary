@@ -23,23 +23,22 @@ Game Library
 
 ## About the Project
 
-This project is a **Steam Big Picture–style game library** for **macOS** and **Windows**, made to be used from the couch with a **controller**.
+This project is a **minimal game launcher** for **macOS** and **Windows**, made to be used from the couch with a **controller**.
 
-The main goal is to gather **Steam games**, **emulator games** and **any other game** in one place, and to let each player pick **their own emulator profile** before playing.
+The main goal is to keep it **ultra simple**: one page with all games, **last played first**, and the right **Eglantine** profile and controller setup for whoever is playing.
 
-It is written in **Rust** with **egui**, so it is a single light binary with no runtime to install.
+It is written in **Rust** with **egui** and **SDL2**, in an **Apple-style black** interface.
 
 ---
 
 ## Features
 
-* ✅ **TV mode**: fullscreen cover grid, categories (All, Favorites, Recent, Steam, one per emulator, Manual)
-* ✅ **Controller navigation** (Xbox, PlayStation, Switch pads) and keyboard
-* ✅ **Automatic Steam detection** across all Steam libraries, with covers from Steam
-* ✅ **Emulators**: ROM folders scanned by extension, custom launch arguments (`{rom}`, `{rom_dir}`)
-* ✅ **Player profiles** per emulator: a **"Who's playing?"** screen before launch, last profile remembered
-* ✅ **Manual games**: any `.exe` or `.app`, with custom name and cover
-* ✅ **Favorites**, hidden games and recently played
+* ✅ **One page**: every game, sorted by **last launched**
+* ✅ **Eglantine** (Switch 2 emulator, fork of Eden) games found in your games folders
+* ✅ **"Who's playing?"**: Eglantine user profiles are read from the emulator, the game starts with the chosen one (`-u`)
+* ✅ **Controller setup in the app**: remap the Switch buttons, the config is written to Eglantine (`qt-config.ini`) before each game, one player per connected controller
+* ✅ **Controller hints** shown only when a controller is plugged in
+* ✅ Optional **Steam** games and **any app** added by hand
 
 ---
 
@@ -49,11 +48,13 @@ It is written in **Rust** with **egui**, so it is a single light binary with no 
 APP-GameLibrary/
 ├── src/
 │   ├── main.rs       # Window setup and library loading
-│   ├── app.rs        # UI: library grid, profile picker, settings
-│   ├── model.rs      # Games, emulators, profiles, JSON storage
-│   ├── scan.rs       # Steam and ROM folder detection
-│   ├── launcher.rs   # Starts Steam games, emulators and executables
-│   └── gamepad.rs    # Controller input
+│   ├── app.rs        # UI: games page, profile picker, settings
+│   ├── theme.rs      # Apple-style black theme
+│   ├── model.rs      # Games, controller layout, JSON storage
+│   ├── eglantine.rs  # Eglantine folders, profiles and controller config
+│   ├── scan.rs       # Steam and games folder detection
+│   ├── launcher.rs   # Starts Steam, Eglantine and other games
+│   └── gamepad.rs    # Controllers through SDL2
 ├── assets/           # App icon
 ├── tools/            # Icon generator
 ├── build.sh          # Builds and installs the macOS app
@@ -67,7 +68,8 @@ APP-GameLibrary/
 ### Requirements
 
 * **macOS** or **Windows**
-* **Rust** (stable) to build from source, or a binary from the **Releases** page
+* **Rust** (stable) and **CMake** to build from source, or a binary from the **Releases** page
+* **Eglantine** installed
 
 ### Setup
 
@@ -78,23 +80,14 @@ cd APP-GameLibrary
 cargo run --release   # Windows or quick run
 ```
 
-Controls: **A** play, **B** back, **X** details, **Y** favorite, **LB / RB** category, **Start** settings, **F11** fullscreen.
+Controls: **A** play, **B** back, **X** details, **Start** settings, **F11** fullscreen.
 
 ---
 
 ## Example Use Cases
 
-* 🎮 One launcher on the living-room PC or Mac for **Steam and emulators**
-* 👥 Several players sharing one machine, each with their **own emulator save profile**
-* 📦 Keeping games installed outside Steam in the **same library**
-
----
-
-## Roadmap
-
-* 🔥 Presets for common emulators
-* 🌐 Automatic covers for emulator games
-* 🚀 Epic Games and GOG detection
+* 🎮 One launcher on the living-room PC or Mac for **Eglantine games**
+* 👥 Several players sharing one machine, each with their **own Eglantine profile**
 
 ---
 
