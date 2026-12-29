@@ -69,15 +69,11 @@ pub struct App {
 }
 
 impl App {
-    pub fn new(cc: &eframe::CreationContext<'_>, mut lib: Library, path: PathBuf) -> Self {
+    pub fn new(cc: &eframe::CreationContext<'_>, lib: Library, path: PathBuf) -> Self {
         egui_extras::install_image_loaders(&cc.egui_ctx);
         setup(&cc.egui_ctx);
-        if lib.eglantine.exe.as_os_str().is_empty() {
-            if let Some(p) = eglantine::find_exe() {
-                lib.eglantine.exe = p;
-            }
-        }
         let fullscreen = lib.settings.start_fullscreen || lib.settings.return_home;
+        let raw_input = lib.eglantine.enabled() && eglantine::raw_input(&eglantine::dirs(&lib.eglantine.exe).config_file);
         let resumed = Arc::new(AtomicBool::new(false));
         system::watch_resume(cc.egui_ctx.clone(), resumed.clone());
         let mut app = Self {
@@ -88,7 +84,7 @@ impl App {
             cols: 1,
             scroll_to_selected: false,
             modal: None,
-            pad: Pad::new(),
+            pad: Pad::new(raw_input),
             status: None,
             fullscreen,
             form: ManualForm::default(),
@@ -136,7 +132,11 @@ impl App {
     /// Games to show: last launched first, then never launched by name.
     fn visible(&self) -> Vec<usize> {
         let games = &self.lib.games;
-        let mut v: Vec<usize> = (0..games.len()).filter(|&i| !games[i].hidden).collect();
+        let mut v: Vec<usize> = (0..games.len())
+            .filter(|&i| !games[i].hidden)
+            // Eglantine games only show once Eglantine is set up.
+            .filter(|&i| self.lib.eglantine.enabled() || !matches!(games[i].source, Source::Eglantine { .. }))
+            .collect();
         v.sort_by(|&a, &b| {
             let (ga, gb) = (&games[a], &games[b]);
             gb.last_played.cmp(&ga.last_played).then_with(|| ga.name.to_lowercase().cmp(&gb.name.to_lowercase()))
@@ -579,7 +579,7 @@ impl App {
                 ui.vertical_centered(|ui| {
                     ui.label(RichText::new("Aucun jeu").font(bold(30.0)).color(LABEL));
                     ui.add_space(4.0);
-                    ui.label(RichText::new("Choisis le dossier de tes jeux Eglantine dans les Réglages.").size(16.0).color(SECONDARY));
+                    ui.label(RichText::new("Configure Eglantine ou ajoute un jeu dans les Réglages.").size(16.0).color(SECONDARY));
                     ui.add_space(16.0);
                     if pill(ui, "Ouvrir les Réglages", true, false).clicked() {
                         self.screen = Screen::Settings;
@@ -870,11 +870,15 @@ impl App {
 
     fn settings_eglantine(&mut self, ui: &mut egui::Ui) {
         let dirs = eglantine::dirs(&self.lib.eglantine.exe);
-        let footer = format!("Formats : {}. Config : {}", eglantine::EXTENSIONS, dirs.config_file.display());
+        let footer = self
+            .lib
+            .eglantine
+            .enabled()
+            .then(|| format!("Formats : {}. Config : {}", eglantine::EXTENSIONS, dirs.config_file.display()));
         let profiles = eglantine::profiles(&dirs.data);
         let mut scan = false;
         let m = Margin::symmetric(10.0, 6.0);
-        group(ui, "EGLANTINE", Some(&footer), |ui| {
+        group(ui, "EGLANTINE", footer.as_deref(), |ui| {
             let e = &mut self.lib.eglantine;
             ui.label(RichText::new("Application").font(bold(15.0)).color(LABEL));
             ui.horizontal(|ui| {
@@ -887,12 +891,11 @@ impl App {
                         e.exe = p;
                     }
                 }
-                if ui.button("Détecter").clicked() {
-                    if let Some(p) = eglantine::find_exe() {
-                        e.exe = p;
-                    }
-                }
             });
+            if !e.enabled() {
+                ui.label(RichText::new("Pour utiliser Eglantine, indique où se trouve l'application.").color(SECONDARY));
+                return;
+            }
             separator(ui);
             ui.label(RichText::new("Dossiers de jeux").font(bold(15.0)).color(LABEL));
             let mut rm = None;

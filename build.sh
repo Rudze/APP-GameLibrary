@@ -5,7 +5,7 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 [ -f "$HOME/.cargo/env" ] && source "$HOME/.cargo/env"
-# SDL2 is compiled from source: needs cmake (ex: pip install cmake).
+# SDL3 is compiled from source: needs cmake (ex: pip install cmake).
 export PATH="$HOME/.local/bin:$PATH"
 export CMAKE_POLICY_VERSION_MINIMUM=3.5
 

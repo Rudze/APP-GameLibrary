@@ -1,12 +1,10 @@
-//! Controllers through SDL2, the same library Eglantine uses: navigation, button capture for
+//! Controllers through SDL3, the same library Eglantine uses: navigation, button capture for
 //! remapping, and the exact controller ids / bindings Eglantine expects in its config.
 
 use crate::model::{Controls, PadInput};
-use sdl2::controller::{Axis, Button, GameController};
-use sdl2::event::Event;
-use sdl2::sys;
+use sdl3_sys::everything::*;
 use std::collections::HashMap;
-use std::ffi::CString;
+use std::ffi::{c_char, CStr};
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::Duration;
 
@@ -23,15 +21,12 @@ pub enum Nav {
     Power,
 }
 
-struct Sdl {
-    _ctx: sdl2::Sdl,
-    gc: sdl2::GameControllerSubsystem,
-    pump: sdl2::EventPump,
-}
-
 /// Players' `[Controls]` values for Eglantine.
 pub type Players = Vec<Vec<(String, String)>>;
 type Request = (Controls, mpsc::Sender<Players>);
+
+/// Player slots in Eglantine.
+const MAX_PLAYERS: usize = 8;
 
 #[derive(Default)]
 struct Shared {
@@ -48,13 +43,14 @@ pub struct Pad {
 }
 
 impl Pad {
-    pub fn new() -> Self {
+    /// `raw_input`: Eglantine's own "raw input" setting, see `eglantine::raw_input`.
+    pub fn new(raw_input: bool) -> Self {
         let shared = Arc::new(Mutex::new(Shared::default()));
         let (tx, rx) = mpsc::channel::<Request>();
         let state = shared.clone();
         std::thread::spawn(move || {
-            let mut w = Worker::new();
-            if w.sdl.is_none() {
+            let mut w = Worker::new(raw_input);
+            if !w.ready {
                 return;
             }
             loop {
@@ -112,8 +108,10 @@ impl Pad {
 }
 
 struct Worker {
-    sdl: Option<Sdl>,
-    controllers: Vec<GameController>,
+    /// False if SDL could not start: no controller support.
+    ready: bool,
+    /// Open controllers, in connection order (player 1, 2…).
+    controllers: Vec<*mut SDL_Gamepad>,
     stick: (i8, i8),
     triggers: [bool; 2],
     /// Last button / trigger pressed, for remapping.
@@ -121,64 +119,83 @@ struct Worker {
 }
 
 impl Worker {
-    fn new() -> Self {
-        // The window belongs to winit, not SDL: keep receiving events.
-        sdl2::hint::set("SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS", "1");
-        // GameController.framework needs the main thread; IOKit / HIDAPI see the same pads.
-        sdl2::hint::set("SDL_JOYSTICK_MFI", "0");
-        let sdl = sdl2::init().ok().and_then(|ctx| {
-            let gc = ctx.game_controller().ok()?;
-            let pump = ctx.event_pump().ok()?;
-            Some(Sdl { _ctx: ctx, gc, pump })
-        });
-        Self { sdl, controllers: Vec::new(), stick: (0, 0), triggers: [false; 2], last_input: None }
+    fn new(raw_input: bool) -> Self {
+        for (hint, value) in [
+            // The window belongs to winit, not SDL: keep receiving events.
+            (c"SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS", c"1"),
+            // GameController.framework needs the main thread; IOKit / HIDAPI see the same pads.
+            (c"SDL_JOYSTICK_MFI", c"0"),
+            // Same drivers as Eglantine (sdl_driver.cpp): the driver is part of the controller id
+            // and decides the button / axis numbers.
+            (c"SDL_JOYSTICK_RAWINPUT", if raw_input { c"1" } else { c"0" }),
+            (c"SDL_JOYSTICK_HIDAPI_XBOX", c"0"),
+            (c"SDL_JOYSTICK_HIDAPI_STEAM", c"1"),
+            (c"SDL_JOYSTICK_ENHANCED_REPORTS", c"1"),
+        ] {
+            // SAFETY: both are valid C strings, copied by SDL.
+            unsafe { SDL_SetHint(hint.as_ptr(), value.as_ptr()) };
+        }
+        // SAFETY: SDL is only used from this thread.
+        let ready = unsafe { SDL_Init(SDL_INIT_GAMEPAD) };
+        Self { ready, controllers: Vec::new(), stick: (0, 0), triggers: [false; 2], last_input: None }
     }
 
     fn names(&self) -> Vec<String> {
-        self.controllers.iter().map(|c| c.name()).collect()
+        // SAFETY: the controllers are open.
+        self.controllers.iter().map(|&c| unsafe { text(SDL_GetGamepadName(c)) }).collect()
     }
 
     fn poll(&mut self) -> Vec<Nav> {
         let mut out = Vec::new();
-        let Some(sdl) = self.sdl.as_mut() else { return out };
-        let events: Vec<Event> = sdl.pump.poll_iter().collect();
-        for ev in events {
-            match ev {
-                Event::ControllerDeviceAdded { which, .. } => {
-                    if let Ok(c) = sdl.gc.open(which) {
-                        if !self.controllers.iter().any(|x| x.instance_id() == c.instance_id()) {
-                            self.controllers.push(c);
-                        }
+        let mut ev = SDL_Event::default();
+        // SAFETY: `ev` is written by SDL, and each union field is read only for its own event type.
+        while unsafe { SDL_PollEvent(&mut ev) } {
+            match SDL_EventType(unsafe { ev.r#type }) {
+                SDL_EVENT_GAMEPAD_ADDED => {
+                    // Opening an already open controller returns the same handle.
+                    let c = unsafe { SDL_OpenGamepad(ev.gdevice.which) };
+                    if !c.is_null() && !self.controllers.contains(&c) {
+                        self.controllers.push(c);
                     }
                 }
-                Event::ControllerDeviceRemoved { which, .. } => self.controllers.retain(|c| c.instance_id() != which),
-                Event::ControllerButtonDown { button, .. } => {
-                    self.last_input = Some(PadInput::Button(button.string()));
-                    let n = match button {
-                        Button::DPadUp => Nav::Up,
-                        Button::DPadDown => Nav::Down,
-                        Button::DPadLeft => Nav::Left,
-                        Button::DPadRight => Nav::Right,
-                        Button::A => Nav::Accept,
-                        Button::B => Nav::Back,
-                        Button::X | Button::Y => Nav::Details,
-                        Button::Start => Nav::Menu,
-                        Button::Back => Nav::Power,
-                        _ => continue,
-                    };
-                    out.push(n);
+                SDL_EVENT_GAMEPAD_REMOVED => {
+                    let id = unsafe { ev.gdevice.which };
+                    self.controllers.retain(|&c| {
+                        let gone = unsafe { SDL_GetGamepadID(c) } == id;
+                        if gone {
+                            unsafe { SDL_CloseGamepad(c) };
+                        }
+                        !gone
+                    });
                 }
-                Event::ControllerAxisMotion { axis, value, .. } => {
+                SDL_EVENT_GAMEPAD_BUTTON_DOWN => {
+                    let button = SDL_GamepadButton(unsafe { ev.gbutton.button } as _);
+                    self.last_input = Some(PadInput::Button(unsafe { text(SDL_GetGamepadStringForButton(button)) }));
+                    out.push(match button {
+                        SDL_GAMEPAD_BUTTON_DPAD_UP => Nav::Up,
+                        SDL_GAMEPAD_BUTTON_DPAD_DOWN => Nav::Down,
+                        SDL_GAMEPAD_BUTTON_DPAD_LEFT => Nav::Left,
+                        SDL_GAMEPAD_BUTTON_DPAD_RIGHT => Nav::Right,
+                        SDL_GAMEPAD_BUTTON_SOUTH => Nav::Accept,
+                        SDL_GAMEPAD_BUTTON_EAST => Nav::Back,
+                        SDL_GAMEPAD_BUTTON_WEST | SDL_GAMEPAD_BUTTON_NORTH => Nav::Details,
+                        SDL_GAMEPAD_BUTTON_START => Nav::Menu,
+                        SDL_GAMEPAD_BUTTON_BACK => Nav::Power,
+                        _ => continue,
+                    });
+                }
+                SDL_EVENT_GAMEPAD_AXIS_MOTION => {
+                    let (axis, value) = unsafe { (SDL_GamepadAxis(ev.gaxis.axis as _), ev.gaxis.value) };
                     let v = value as f32 / 32767.0;
                     match axis {
-                        Axis::LeftX => {
+                        SDL_GAMEPAD_AXIS_LEFTX => {
                             let s = step(self.stick.0, v);
                             if s != self.stick.0 && s != 0 {
                                 out.push(if s > 0 { Nav::Right } else { Nav::Left });
                             }
                             self.stick.0 = s;
                         }
-                        Axis::LeftY => {
+                        SDL_GAMEPAD_AXIS_LEFTY => {
                             // SDL: positive Y = down.
                             let s = step(self.stick.1, v);
                             if s != self.stick.1 && s != 0 {
@@ -186,11 +203,11 @@ impl Worker {
                             }
                             self.stick.1 = s;
                         }
-                        Axis::TriggerLeft | Axis::TriggerRight => {
-                            let i = (axis == Axis::TriggerRight) as usize;
+                        SDL_GAMEPAD_AXIS_LEFT_TRIGGER | SDL_GAMEPAD_AXIS_RIGHT_TRIGGER => {
+                            let i = (axis == SDL_GAMEPAD_AXIS_RIGHT_TRIGGER) as usize;
                             let pressed = v > 0.6;
                             if pressed && !self.triggers[i] {
-                                self.last_input = Some(PadInput::Axis(axis.string()));
+                                self.last_input = Some(PadInput::Axis(unsafe { text(SDL_GetGamepadStringForAxis(axis)) }));
                             }
                             if pressed || v < 0.3 {
                                 self.triggers[i] = pressed;
@@ -205,34 +222,21 @@ impl Worker {
         out
     }
 
-    /// `[Controls]` values for Eglantine, one list per connected controller (player 1, 2…).
+    /// `[Controls]` values for Eglantine: one list per connected controller (player 1, 2…), then
+    /// the other players set as disconnected. Empty without any controller.
     fn eglantine_players(&self, controls: &Controls) -> Players {
         let mut ports: HashMap<String, usize> = HashMap::new();
         let mut players = Vec::new();
-        for (i, c) in self.controllers.iter().enumerate().take(8) {
-            // SAFETY: the controller is open (owned by `self.controllers`), SDL returns its handle.
-            let raw = unsafe { sys::SDL_GameControllerFromInstanceID(c.instance_id() as i32) };
-            if raw.is_null() {
-                continue;
-            }
-            let guid = unsafe { guid_of(raw) };
+        for (i, &raw) in self.controllers.iter().enumerate().take(MAX_PLAYERS) {
+            // SAFETY: the controller is open.
+            let (guid, binds) = unsafe { (guid_of(raw), bindings(raw)) };
             let port = *ports.entry(guid.clone()).and_modify(|p| *p += 1).or_insert(0);
-            let base = format!("engine:sdl,port:{port},guid:{guid}");
-            let p = format!("player_{i}_");
-            let mut kv = vec![(format!("{p}type"), "0".to_string()), (format!("{p}connected"), "true".to_string())];
-            for (key, input) in &controls.map {
-                if let Some(param) = unsafe { bind_param(raw, &base, input) } {
-                    kv.push((format!("{p}{key}"), format!("\"{param}\"")));
-                }
+            players.push(player_values(i, &format!("engine:sdl,port:{port},guid:{guid}"), &binds, controls));
+        }
+        if !players.is_empty() {
+            for i in players.len()..MAX_PLAYERS {
+                players.push(vec![(format!("player_{i}_connected"), "false".to_string())]);
             }
-            for (key, x, y) in [("lstick", "leftx", "lefty"), ("rstick", "rightx", "righty")] {
-                let (Some(ax), Some(ay)) = (unsafe { axis_index(raw, x) }, unsafe { axis_index(raw, y) }) else { continue };
-                kv.push((
-                    format!("{p}{key}"),
-                    format!("\"{base},axis_x:{ax},axis_y:{ay},deadzone:0.150000,range:0.950000,invert_x:+,invert_y:+,offset_x:0.000000,offset_y:0.000000\""),
-                ));
-            }
-            players.push(kv);
         }
         players
     }
@@ -251,59 +255,142 @@ fn step(prev: i8, v: f32) -> i8 {
     }
 }
 
+/// Text owned by SDL, copied. Empty if null.
+unsafe fn text(s: *const c_char) -> String {
+    if s.is_null() {
+        String::new()
+    } else {
+        CStr::from_ptr(s).to_string_lossy().into_owned()
+    }
+}
+
 /// Controller id as written by yuzu / Eden / Eglantine: SDL GUID with the name CRC (bytes 2-3) cleared.
-unsafe fn guid_of(raw: *mut sys::SDL_GameController) -> String {
-    let joy = sys::SDL_GameControllerGetJoystick(raw);
-    let mut data = sys::SDL_JoystickGetGUID(joy).data;
+unsafe fn guid_of(raw: *mut SDL_Gamepad) -> String {
+    let mut data = SDL_GetJoystickGUID(SDL_GetGamepadJoystick(raw)).data;
     data[2] = 0;
     data[3] = 0;
     data.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-unsafe fn axis_index(raw: *mut sys::SDL_GameController, name: &str) -> Option<i32> {
-    let c = CString::new(name).ok()?;
-    let axis = sys::SDL_GameControllerGetAxisFromString(c.as_ptr());
-    if (axis as i32) < 0 {
-        return None;
-    }
-    let bind = sys::SDL_GameControllerGetBindForAxis(raw, axis);
-    (bind.bindType == sys::SDL_GameControllerBindType::SDL_CONTROLLER_BINDTYPE_AXIS).then(|| bind.value.axis)
+/// Raw joystick input behind a controller button or axis.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum RawInput {
+    Button(i32),
+    Axis(i32),
+    Hat(i32, i32),
 }
 
-/// Raw SDL joystick binding of a controller input, in Eden's param format.
-unsafe fn bind_param(raw: *mut sys::SDL_GameController, base: &str, input: &PadInput) -> Option<String> {
-    use sys::SDL_GameControllerBindType as T;
-    let bind = match input {
-        PadInput::Button(n) => {
-            let c = CString::new(n.as_str()).ok()?;
-            let b = sys::SDL_GameControllerGetButtonFromString(c.as_ptr());
-            if (b as i32) < 0 {
-                return None;
-            }
-            sys::SDL_GameControllerGetBindForButton(raw, b)
+unsafe fn bindings(raw: *mut SDL_Gamepad) -> Vec<(PadInput, RawInput)> {
+    let mut count = 0;
+    let list = SDL_GetGamepadBindings(raw, &mut count);
+    if list.is_null() {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    for i in 0..count as usize {
+        let b = &**list.add(i);
+        let output = match b.output_type {
+            SDL_GAMEPAD_BINDTYPE_BUTTON => PadInput::Button(text(SDL_GetGamepadStringForButton(b.output.button))),
+            SDL_GAMEPAD_BINDTYPE_AXIS => PadInput::Axis(text(SDL_GetGamepadStringForAxis(b.output.axis.axis))),
+            _ => continue,
+        };
+        let input = match b.input_type {
+            SDL_GAMEPAD_BINDTYPE_BUTTON => RawInput::Button(b.input.button),
+            SDL_GAMEPAD_BINDTYPE_AXIS => RawInput::Axis(b.input.axis.axis),
+            SDL_GAMEPAD_BINDTYPE_HAT => RawInput::Hat(b.input.hat.hat, b.input.hat.hat_mask),
+            _ => continue,
+        };
+        out.push((output, input));
+    }
+    SDL_free(list.cast());
+    out
+}
+
+/// One player's `[Controls]` values. `base` = engine, port and guid of the controller.
+fn player_values(i: usize, base: &str, binds: &[(PadInput, RawInput)], controls: &Controls) -> Vec<(String, String)> {
+    let find = |input: &PadInput| binds.iter().find(|(o, _)| o == input).map(|(_, r)| *r);
+    let p = format!("player_{i}_");
+    let mut kv = vec![(format!("{p}type"), "0".to_string()), (format!("{p}connected"), "true".to_string())];
+    for (key, input) in &controls.map {
+        if let Some(param) = find(input).and_then(|r| button_param(base, r)) {
+            kv.push((format!("{p}{key}"), format!("\"{param}\"")));
         }
-        PadInput::Axis(n) => {
-            let c = CString::new(n.as_str()).ok()?;
-            let a = sys::SDL_GameControllerGetAxisFromString(c.as_ptr());
-            if (a as i32) < 0 {
-                return None;
-            }
-            sys::SDL_GameControllerGetBindForAxis(raw, a)
-        }
+    }
+    let axis = |name: &str| match find(&PadInput::Axis(name.into())) {
+        Some(RawInput::Axis(a)) => Some(a),
+        _ => None,
     };
-    match bind.bindType {
-        T::SDL_CONTROLLER_BINDTYPE_BUTTON => Some(format!("{base},button:{}", bind.value.button)),
-        T::SDL_CONTROLLER_BINDTYPE_AXIS => Some(format!("{base},axis:{},threshold:0.500000,invert:+", bind.value.axis)),
-        T::SDL_CONTROLLER_BINDTYPE_HAT => {
-            let dir = match bind.value.hat.hat_mask {
+    for (key, x, y) in [("lstick", "leftx", "lefty"), ("rstick", "rightx", "righty")] {
+        let (Some(ax), Some(ay)) = (axis(x), axis(y)) else { continue };
+        kv.push((
+            format!("{p}{key}"),
+            format!("\"{base},axis_x:{ax},axis_y:{ay},deadzone:0.150000,range:0.950000,invert_x:+,invert_y:+,offset_x:0.000000,offset_y:0.000000\""),
+        ));
+    }
+    kv
+}
+
+/// Raw joystick input in Eden's param format.
+fn button_param(base: &str, input: RawInput) -> Option<String> {
+    Some(match input {
+        RawInput::Button(b) => format!("{base},button:{b}"),
+        RawInput::Axis(a) => format!("{base},axis:{a},threshold:0.500000,invert:+"),
+        RawInput::Hat(hat, mask) => {
+            let dir = match mask {
                 1 => "up",
                 2 => "right",
                 4 => "down",
                 8 => "left",
                 _ => return None,
             };
-            Some(format!("{base},hat:{},direction:{dir}", bind.value.hat.hat))
+            format!("{base},hat:{hat},direction:{dir}")
         }
-        T::SDL_CONTROLLER_BINDTYPE_NONE => None,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn xbox_player() {
+        let b = |s: &str| PadInput::Button(s.into());
+        let a = |s: &str| PadInput::Axis(s.into());
+        // Xbox pad through XInput, as reported by SDL3.
+        let binds = [
+            (b("b"), RawInput::Button(1)),
+            (b("dpup"), RawInput::Hat(0, 1)),
+            (a("lefttrigger"), RawInput::Axis(2)),
+            (a("rightx"), RawInput::Axis(3)),
+            (a("righty"), RawInput::Axis(4)),
+        ];
+        let kv = player_values(1, "engine:sdl,port:0,guid:x", &binds, &Controls::default());
+        let get = |k: &str| kv.iter().find(|(key, _)| key == k).map(|(_, v)| v.as_str());
+        assert_eq!(get("player_1_connected"), Some("true"));
+        assert_eq!(get("player_1_button_a"), Some("\"engine:sdl,port:0,guid:x,button:1\""));
+        assert_eq!(get("player_1_button_dup"), Some("\"engine:sdl,port:0,guid:x,hat:0,direction:up\""));
+        assert_eq!(get("player_1_button_zl"), Some("\"engine:sdl,port:0,guid:x,axis:2,threshold:0.500000,invert:+\""));
+        assert!(get("player_1_rstick").unwrap().contains("axis_x:3,axis_y:4"));
+        assert_eq!(get("player_1_lstick"), None);
+    }
+
+    /// Needs a connected controller: `cargo test connected_controller -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn connected_controller() {
+        let mut w = Worker::new(false);
+        assert!(w.ready);
+        for _ in 0..200 {
+            w.poll();
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        println!("{:?}", w.names());
+        let players = w.eglantine_players(&Controls::default());
+        for (k, v) in players.iter().flatten() {
+            println!("{k}={v}");
+        }
+        assert_eq!(players.len(), MAX_PLAYERS);
+        assert!(players[0].iter().any(|(k, _)| k == "player_0_button_a"));
+        assert_eq!(players[MAX_PLAYERS - 1], vec![("player_7_connected".to_string(), "false".to_string())]);
     }
 }

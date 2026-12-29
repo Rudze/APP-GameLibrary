@@ -1,7 +1,8 @@
 //! Eglantine (Switch 2 emulator, fork of Eden / yuzu): folders, user profiles and controller config.
 //!
 //! - Config: `qt-config.ini` in `%APPDATA%\eglantine\config` (Windows) or `$XDG_CONFIG_HOME/eglantine`
-//!   (`~/.config/eglantine` on macOS and Linux). A `user` folder next to the app wins (portable mode).
+//!   (`~/.config/eglantine` on macOS and Linux). Older builds still use Eden's `eden` folders.
+//!   A `user` folder next to the app wins (portable mode).
 //! - Launch: `-g <game>`, `-f` fullscreen, `-u <user index>`.
 
 use std::path::{Path, PathBuf};
@@ -21,72 +22,40 @@ pub fn dirs(exe: &Path) -> Dirs {
             return Dirs { config_file: portable.join("config").join("qt-config.ini"), data: portable };
         }
     }
-    #[cfg(windows)]
-    {
-        let root = std::env::var_os("APPDATA").map(PathBuf::from).unwrap_or_default().join("eglantine");
-        Dirs { config_file: root.join("config").join("qt-config.ini"), data: root }
-    }
-    #[cfg(not(windows))]
-    {
-        let home = directories::BaseDirs::new().map(|b| b.home_dir().to_path_buf()).unwrap_or_default();
-        let xdg = |var: &str, default: &str| {
-            std::env::var_os(var).map(PathBuf::from).filter(|p| p.is_absolute()).unwrap_or_else(|| home.join(default))
-        };
-        Dirs {
-            config_file: xdg("XDG_CONFIG_HOME", ".config").join("eglantine").join("qt-config.ini"),
-            data: xdg("XDG_DATA_HOME", ".local/share").join("eglantine"),
-        }
+    pick(user_dirs("eglantine"), user_dirs("eden"))
+}
+
+/// Current folders, unless only the old ones were really used by the emulator. The config file alone
+/// proves nothing (this app may have written it), but the emulator always creates `nand`.
+fn pick(current: Dirs, old: Dirs) -> Dirs {
+    if !current.data.join("nand").is_dir() && old.data.join("nand").is_dir() {
+        old
+    } else {
+        current
     }
 }
 
-/// Looks for the Eglantine app in the usual places.
-pub fn find_exe() -> Option<PathBuf> {
-    let mut dirs: Vec<PathBuf> = Vec::new();
-    #[cfg(target_os = "macos")]
-    {
-        dirs.push("/Applications".into());
-        if let Some(b) = directories::BaseDirs::new() {
-            dirs.push(b.home_dir().join("Applications"));
-        }
+#[cfg(windows)]
+fn user_dirs(name: &str) -> Dirs {
+    let root = std::env::var_os("APPDATA").map(PathBuf::from).unwrap_or_default().join(name);
+    Dirs { config_file: root.join("config").join("qt-config.ini"), data: root }
+}
+
+#[cfg(not(windows))]
+fn user_dirs(name: &str) -> Dirs {
+    let home = directories::BaseDirs::new().map(|b| b.home_dir().to_path_buf()).unwrap_or_default();
+    let xdg = |var: &str, default: &str| {
+        std::env::var_os(var).map(PathBuf::from).filter(|p| p.is_absolute()).unwrap_or_else(|| home.join(default))
+    };
+    Dirs {
+        config_file: xdg("XDG_CONFIG_HOME", ".config").join(name).join("qt-config.ini"),
+        data: xdg("XDG_DATA_HOME", ".local/share").join(name),
     }
-    #[cfg(windows)]
-    {
-        for var in ["ProgramFiles", "LOCALAPPDATA"] {
-            if let Some(p) = std::env::var_os(var) {
-                dirs.push(PathBuf::from(p));
-                dirs.push(PathBuf::from(std::env::var_os(var).unwrap()).join("Programs"));
-            }
-        }
-    }
-    #[cfg(all(unix, not(target_os = "macos")))]
-    {
-        if let Some(b) = directories::BaseDirs::new() {
-            for sub in ["Applications", ".local/bin", "Apps", "Downloads", "Téléchargements"] {
-                dirs.push(b.home_dir().join(sub));
-            }
-        }
-        dirs.push("/opt".into());
-        dirs.push("/usr/bin".into());
-    }
-    for d in dirs {
-        let Ok(rd) = std::fs::read_dir(&d) else { continue };
-        for e in rd.flatten() {
-            let name = e.file_name().to_string_lossy().to_lowercase();
-            if !name.contains("eglantine") {
-                continue;
-            }
-            let p = e.path();
-            if name.ends_with(".app") || (cfg!(all(unix, not(target_os = "macos"))) && p.is_file()) {
-                return Some(p);
-            }
-            for exe in ["eglantine.exe", "Eglantine.exe"] {
-                if p.join(exe).is_file() {
-                    return Some(p.join(exe));
-                }
-            }
-        }
-    }
-    None
+}
+
+/// Eglantine's "raw input" setting (off by default): it changes the controller ids.
+pub fn raw_input(config_file: &Path) -> bool {
+    std::fs::read_to_string(config_file).unwrap_or_default().lines().any(|l| l.trim() == "enable_raw_input=true")
 }
 
 /// Eglantine user names, in the order used by `-u <index>`.
@@ -171,6 +140,22 @@ pub fn write_controls(config_file: &Path, players: &[Vec<(String, String)>]) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pick_dirs() {
+        let root = std::env::temp_dir().join("gamelib-test-dirs");
+        let _ = std::fs::remove_dir_all(&root);
+        let dirs = |name: &str| Dirs { config_file: root.join(name).join("config/qt-config.ini"), data: root.join(name) };
+        let picked = || pick(dirs("eglantine"), dirs("eden")).data;
+        assert_eq!(picked(), root.join("eglantine"));
+        // Old build, even if a config was written in the new folder.
+        std::fs::create_dir_all(root.join("eden/nand")).unwrap();
+        std::fs::create_dir_all(root.join("eglantine/config")).unwrap();
+        assert_eq!(picked(), root.join("eden"));
+        // New build next to an Eden install.
+        std::fs::create_dir_all(root.join("eglantine/nand")).unwrap();
+        assert_eq!(picked(), root.join("eglantine"));
+    }
 
     #[test]
     fn ini_update_and_insert() {

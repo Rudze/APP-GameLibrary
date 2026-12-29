@@ -54,7 +54,7 @@ pub fn launch(game: &Game, lib: &Library, user: Option<usize>) -> Result<(), Str
         Source::Manual { exe, args } => spawn(exe, split_args(args)),
         Source::Eglantine { rom } => {
             let exe = &lib.eglantine.exe;
-            if exe.as_os_str().is_empty() {
+            if !lib.eglantine.enabled() {
                 return Err("Eglantine n'est pas configuré (Réglages)".into());
             }
             spawn(exe, eglantine_args(rom, lib.eglantine.fullscreen, user))

@@ -66,6 +66,13 @@ pub struct EglantineSettings {
     pub last_profile: Option<String>,
 }
 
+impl EglantineSettings {
+    /// Eglantine is used only once its path is set in the settings.
+    pub fn enabled(&self) -> bool {
+        !self.exe.as_os_str().is_empty()
+    }
+}
+
 impl Default for EglantineSettings {
     fn default() -> Self {
         Self { exe: PathBuf::new(), rom_dirs: Vec::new(), fullscreen: true, last_profile: None }

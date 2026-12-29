@@ -5,7 +5,7 @@ on:
   pull_request:
   workflow_dispatch:
 
-# SDL2 is built from source (bundled); its CMake files need this with CMake 4.
+# SDL3 is built from source (bundled); its CMake files need this with CMake 4.
 env:
   CMAKE_POLICY_VERSION_MINIMUM: "3.5"
 

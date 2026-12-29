@@ -27,7 +27,7 @@ This project is a **minimal game launcher** for **macOS** and **Windows**, made 
 
 The main goal is to keep it **ultra simple**: one page with all games, **last played first**, and the right **Eglantine** profile and controller setup for whoever is playing.
 
-It is written in **Rust** with **egui** and **SDL2**, in an **Apple-style black** interface.
+It is written in **Rust** with **egui** and **SDL3**, in an **Apple-style black** interface.
 
 ---
 
@@ -57,7 +57,7 @@ APP-GameLibrary/
 │   ├── scan.rs       # Steam and games folder detection
 │   ├── launcher.rs   # Starts Steam, Eglantine and other games
 │   ├── system.rs     # Power actions, start at login, wake / unlock detection
-│   └── gamepad.rs    # Controllers through SDL2
+│   └── gamepad.rs    # Controllers through SDL3
 ├── assets/           # App icon
 ├── packaging/        # Windows installer, Linux AppImage and .desktop
 ├── tools/            # Icon generator
