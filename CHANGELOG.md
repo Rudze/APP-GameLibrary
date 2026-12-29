@@ -1,3 +1,9 @@
+## [1.0.7](https://github.com/Rudze/APP-GameLibrary/compare/v1.0.6...v1.0.7) (2026-12-29)
+
+### Bug Fixes
+
+* add Riot games, search games on demand and sort the settings in tabs ([46496bb](https://github.com/Rudze/APP-GameLibrary/commit/46496bb32bc995a9bca1d8a266d573856d910213))
+
 ## [1.0.6](https://github.com/Rudze/APP-GameLibrary/compare/v1.0.5...v1.0.6) (2026-12-29)
 
 ### Bug Fixes
