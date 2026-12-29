@@ -1,3 +1,9 @@
+## [1.0.12](https://github.com/Rudze/APP-GameLibrary/compare/v1.0.11...v1.0.12) (2026-12-29)
+
+### Bug Fixes
+
+* play animated covers (GIF, WebP and APNG) ([663137c](https://github.com/Rudze/APP-GameLibrary/commit/663137c57b2df9a58ec533aa9dd14436599cbc59))
+
 ## [1.0.11](https://github.com/Rudze/APP-GameLibrary/compare/v1.0.10...v1.0.11) (2026-12-29)
 
 ### Bug Fixes
