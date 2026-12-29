@@ -43,6 +43,16 @@ impl Game {
         }
         v
     }
+
+    /// Wide artwork for the header of the library (Steam hero, else the cover).
+    pub fn hero_candidates(&self) -> Vec<String> {
+        let mut v = Vec::new();
+        if let Source::Steam { app_id } = self.source {
+            v.push(format!("https://cdn.cloudflare.steamstatic.com/steam/apps/{app_id}/library_hero.jpg"));
+        }
+        v.extend(self.cover_candidates());
+        v
+    }
 }
 
 fn to_uri(s: &str) -> String {

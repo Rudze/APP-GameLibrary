@@ -5,11 +5,15 @@ mod gamepad;
 mod launcher;
 mod model;
 mod scan;
+mod theme;
 
 fn main() -> eframe::Result<()> {
-    let path = directories::ProjectDirs::from("com", "Rudze", "GameLibrary")
-        .map(|d| d.config_dir().join("library.json"))
-        .unwrap_or_else(|| "library.json".into());
+    // GAMELIB_LIBRARY lets you use another library file (tests, screenshots).
+    let path = std::env::var_os("GAMELIB_LIBRARY").map(std::path::PathBuf::from).unwrap_or_else(|| {
+        directories::ProjectDirs::from("com", "Rudze", "GameLibrary")
+            .map(|d| d.config_dir().join("library.json"))
+            .unwrap_or_else(|| "library.json".into())
+    });
     let lib = model::Library::load(&path);
 
     let options = eframe::NativeOptions {
@@ -17,7 +21,11 @@ fn main() -> eframe::Result<()> {
             .with_title("Game Library")
             .with_inner_size([1280.0, 800.0])
             .with_min_inner_size([800.0, 500.0])
-            .with_fullscreen(lib.settings.start_fullscreen),
+            .with_fullscreen(lib.settings.start_fullscreen)
+            // macOS: content under a transparent title bar, like native apps.
+            .with_fullsize_content_view(true)
+            .with_titlebar_shown(false)
+            .with_title_shown(false),
         ..Default::default()
     };
     eframe::run_native(
