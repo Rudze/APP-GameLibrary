@@ -1,3 +1,9 @@
+## [1.0.3](https://github.com/Rudze/APP-GameLibrary/compare/v1.0.2...v1.0.3) (2026-12-29)
+
+### Bug Fixes
+
+* add a power menu, console mode and Windows / Linux release builds ([0052f1d](https://github.com/Rudze/APP-GameLibrary/commit/0052f1ddde1d9a2df8018ff440b1b3beb992d1cd))
+
 ## [1.0.2](https://github.com/Rudze/APP-GameLibrary/compare/v1.0.1...v1.0.2) (2026-12-29)
 
 ### Bug Fixes
