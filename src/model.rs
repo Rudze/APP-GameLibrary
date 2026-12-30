@@ -10,35 +10,45 @@ pub enum Source {
     Steam { app_id: u32 },
     Eglantine { rom: PathBuf },
     Lichii { rom: PathBuf },
+    FullDex { rom: PathBuf },
     Riot { product: String, patchline: String },
     Manual { exe: PathBuf, #[serde(default)] args: String },
 }
 
 impl Source {
-    /// The emulator and the file of a Switch game.
+    /// The emulator and the file of an emulated game.
     pub fn emulated(&self) -> Option<(Emulator, &Path)> {
         match self {
             Source::Eglantine { rom } => Some((Emulator::Eglantine, rom)),
             Source::Lichii { rom } => Some((Emulator::Lichii, rom)),
+            Source::FullDex { rom } => Some((Emulator::FullDex, rom)),
             _ => None,
         }
     }
 }
 
-/// Switch emulators. They are both forks of Eden: same files, same options.
+/// Emulators that can be set up in the settings.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Emulator {
     Eglantine,
     Lichii,
+    FullDex,
 }
 
 impl Emulator {
-    pub const ALL: [Emulator; 2] = [Emulator::Eglantine, Emulator::Lichii];
+    pub const ALL: [Emulator; 3] = [Emulator::Eglantine, Emulator::Lichii, Emulator::FullDex];
+
+    /// Eglantine and Lichii are forks of Eden (Switch): same files and options, user profiles and
+    /// controller layout, see `eglantine`. The others only start games.
+    pub fn is_eden(self) -> bool {
+        matches!(self, Emulator::Eglantine | Emulator::Lichii)
+    }
 
     pub fn name(self) -> &'static str {
         match self {
             Emulator::Eglantine => "Eglantine",
             Emulator::Lichii => "Lichii",
+            Emulator::FullDex => "FullDex",
         }
     }
 
@@ -47,6 +57,7 @@ impl Emulator {
         match self {
             Emulator::Eglantine => "eglantine:",
             Emulator::Lichii => "lichii:",
+            Emulator::FullDex => "fulldex:",
         }
     }
 
@@ -54,6 +65,7 @@ impl Emulator {
         match self {
             Emulator::Eglantine => Source::Eglantine { rom },
             Emulator::Lichii => Source::Lichii { rom },
+            Emulator::FullDex => Source::FullDex { rom },
         }
     }
 }
@@ -106,7 +118,7 @@ pub fn to_uri(s: &str) -> String {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct EmulatorSettings {
-    /// The emulator: Eglantine.app (macOS), eglantine.exe or lichii.exe (Windows).
+    /// The emulator: Eglantine.app (macOS), eglantine.exe… (Windows).
     #[serde(default)]
     pub exe: PathBuf,
     #[serde(default = "yes")]
@@ -267,6 +279,8 @@ pub struct Library {
     #[serde(default)]
     pub lichii: EmulatorSettings,
     #[serde(default)]
+    pub fulldex: EmulatorSettings,
+    #[serde(default)]
     pub controls: Controls,
     #[serde(default)]
     pub settings: Settings,
@@ -277,6 +291,7 @@ impl Library {
         match emulator {
             Emulator::Eglantine => &self.eglantine,
             Emulator::Lichii => &self.lichii,
+            Emulator::FullDex => &self.fulldex,
         }
     }
 
@@ -284,6 +299,7 @@ impl Library {
         match emulator {
             Emulator::Eglantine => &mut self.eglantine,
             Emulator::Lichii => &mut self.lichii,
+            Emulator::FullDex => &mut self.fulldex,
         }
     }
 

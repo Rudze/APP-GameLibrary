@@ -36,6 +36,7 @@ It is written in **Rust** with **egui** and **SDL3**, in an **Apple-style black*
 * ✅ **One page**: every game, sorted by **last launched**
 * ✅ **Eglantine** (Switch 2 emulator, fork of Eden) games: same list, names and icons as in the emulator, without updates and DLC
 * ✅ **Lichii** (another fork of Eden, delivered with its games): same profiles and controller setup, its `games` folder is found even after moving it
+* ✅ **FullDex** (Pokémon games of the GBA, DS and 3DS in widescreen): its `roms` folder, each game starts directly
 * ✅ **Discord button** on the games page (Y on the controller)
 * ✅ **"Who's playing?"**: Eglantine user profiles are read from the emulator, the game starts with the chosen one (`-u`)
 * ✅ **Animal Crossing: one island per user**: pick the island before playing, with safety copies
@@ -62,6 +63,7 @@ APP-GameLibrary/
 │   ├── ambient.rs    # Blurred background of the games page
 │   ├── anim.rs       # Animated covers
 │   ├── eglantine.rs  # Eglantine and Lichii folders, profiles and controller config
+│   ├── fulldex.rs    # FullDex games search and launch
 │   ├── scan.rs       # Steam and emulator games search
 │   ├── nca.rs        # Tells Switch games from updates and DLC
 │   ├── riot.rs       # Riot games search and launch

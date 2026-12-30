@@ -59,6 +59,7 @@ pub fn launch(game: &Game, lib: &Library, user: Option<usize>) -> Result<Option<
         Source::Manual { exe, args } => spawn(exe, split_args(args)).map(Some),
         Source::Eglantine { rom } => emulate(Emulator::Eglantine, rom, lib, user).map(Some),
         Source::Lichii { rom } => emulate(Emulator::Lichii, rom, lib, user).map(Some),
+        Source::FullDex { rom } => emulate(Emulator::FullDex, rom, lib, user).map(Some),
     }
 }
 
@@ -67,7 +68,11 @@ fn emulate(emulator: Emulator, rom: &Path, lib: &Library, user: Option<usize>) -
     if !settings.enabled() {
         return Err(format!("{} n'est pas configuré (Réglages)", emulator.name()));
     }
-    spawn(&settings.exe, emulator_args(rom, settings.fullscreen, user))
+    let args = match emulator {
+        Emulator::FullDex => crate::fulldex::launch_args(rom),
+        Emulator::Eglantine | Emulator::Lichii => emulator_args(rom, settings.fullscreen, user),
+    };
+    spawn(&settings.exe, args)
 }
 
 /// Opens Discord, or brings it to the front if it is already running.

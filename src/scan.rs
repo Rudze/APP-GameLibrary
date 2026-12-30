@@ -144,7 +144,7 @@ fn has_ext(p: &Path, exts: &[&str]) -> bool {
     p.extension().map(|e| exts.contains(&e.to_string_lossy().to_lowercase().as_str())).unwrap_or(false)
 }
 
-fn walk(dir: &Path, exts: &[&str], depth: u32, out: &mut Vec<PathBuf>) {
+pub fn walk(dir: &Path, exts: &[&str], depth: u32, out: &mut Vec<PathBuf>) {
     let Ok(entries) = std::fs::read_dir(dir) else { return };
     for e in entries.flatten() {
         let p = e.path();

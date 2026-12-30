@@ -1,6 +1,7 @@
 use crate::ambient::Ambient;
 use crate::anim;
 use crate::eglantine;
+use crate::fulldex;
 use crate::gamepad::{Nav, Pad};
 use crate::islands::{self, Islands};
 use crate::launcher;
@@ -57,7 +58,13 @@ enum Store {
 }
 
 impl Store {
-    const ALL: [Store; 4] = [Store::Steam, Store::Riot, Store::Emulator(Emulator::Eglantine), Store::Emulator(Emulator::Lichii)];
+    const ALL: [Store; 5] = [
+        Store::Steam,
+        Store::Riot,
+        Store::Emulator(Emulator::Eglantine),
+        Store::Emulator(Emulator::Lichii),
+        Store::Emulator(Emulator::FullDex),
+    ];
 
     fn label(self) -> &'static str {
         match self {
@@ -159,7 +166,7 @@ impl App {
         egui_extras::install_image_loaders(&cc.egui_ctx);
         setup(&cc.egui_ctx);
         let fullscreen = lib.settings.start_fullscreen || lib.settings.return_home;
-        let raw_input = Emulator::ALL.iter().map(|&e| (e, lib.emulator(e))).any(|(e, s)| s.enabled() && eglantine::raw_input(&eglantine::dirs(e, s).config_file));
+        let raw_input = Emulator::ALL.iter().map(|&e| (e, lib.emulator(e))).any(|(e, s)| e.is_eden() && s.enabled() && eglantine::raw_input(&eglantine::dirs(e, s).config_file));
         let resumed = Arc::new(AtomicBool::new(false));
         system::watch_resume(cc.egui_ctx.clone(), resumed.clone());
         let mut app = Self {
@@ -228,6 +235,7 @@ impl App {
             let found = match store {
                 Store::Steam => scan::scan_steam(),
                 Store::Riot => riot::scan(),
+                Store::Emulator(Emulator::FullDex) => fulldex::scan(&self.lib.fulldex.exe),
                 Store::Emulator(e) => scan::scan_emulator(e, &self.dirs(e)),
             };
             added += self.lib.merge_detected(store.prefix(), found);
@@ -264,7 +272,7 @@ impl App {
 
     fn start(&mut self, id: String) {
         let Some(gi) = self.game_idx(&id) else { return };
-        if let Some((emulator, _)) = self.lib.games[gi].source.emulated() {
+        if let Some((emulator, _)) = self.lib.games[gi].source.emulated().filter(|(e, _)| e.is_eden()) {
             let users = eglantine::profiles(&self.dirs(emulator).data);
             if !users.is_empty() {
                 // The pictures may have been changed in the emulator since the last time.
@@ -321,7 +329,7 @@ impl App {
         let game = self.lib.games[gi].clone();
         let mut note = String::new();
         let emulator = game.source.emulated().map(|(e, _)| e);
-        if let Some(emulator) = emulator.filter(|_| self.lib.controls.enabled) {
+        if let Some(emulator) = emulator.filter(|e| e.is_eden() && self.lib.controls.enabled) {
             let players = self.pad.eglantine_players(&self.lib.controls);
             if !players.is_empty() {
                 let file = self.dirs(emulator).config_file;
@@ -792,6 +800,7 @@ impl App {
             Source::Riot { .. } => "Riot Games",
             Source::Eglantine { .. } => Emulator::Eglantine.name(),
             Source::Lichii { .. } => Emulator::Lichii.name(),
+            Source::FullDex { .. } => Emulator::FullDex.name(),
             Source::Manual { .. } => "Application",
         };
         egui::Frame::none().inner_margin(Margin { left: SIDE, right: SIDE, top: 10.0, bottom: 4.0 }).show(ui, |ui| {
@@ -1035,6 +1044,7 @@ impl App {
                                 Source::Riot { product, .. } => format!("Riot Games · {product}"),
                                 Source::Eglantine { rom } => format!("Eglantine · {}", rom.display()),
                                 Source::Lichii { rom } => format!("Lichii · {}", rom.display()),
+                                Source::FullDex { rom } => format!("FullDex · {}", rom.display()),
                                 Source::Manual { exe, .. } => exe.display().to_string(),
                             };
                             ui.label(RichText::new(src).size(13.0).color(SECONDARY));
@@ -1216,13 +1226,18 @@ impl App {
 
     fn settings_emulator(&mut self, ui: &mut egui::Ui, emulator: Emulator) {
         let name = emulator.name();
-        let dirs = self.dirs(emulator);
-        let footer = self
-            .lib
-            .emulator(emulator)
-            .enabled()
-            .then(|| format!("Config : {}", dirs.config_file.display()));
-        let profiles = eglantine::profiles(&dirs.data);
+        let (footer, profiles) = if emulator.is_eden() {
+            let dirs = self.dirs(emulator);
+            (format!("Config : {}", dirs.config_file.display()), eglantine::profiles(&dirs.data))
+        } else {
+            (format!("Dossier des jeux : {}", fulldex::roms_folder(&self.lib.emulator(emulator).exe).display()), Vec::new())
+        };
+        let footer = Some(footer).filter(|_| self.lib.emulator(emulator).enabled());
+        let hint = match emulator {
+            Emulator::Eglantine => "Eglantine.app / eglantine.exe",
+            Emulator::Lichii => "lichii.exe",
+            Emulator::FullDex => "Pokemon Fulldex.exe",
+        };
         let games = self.lib.games.iter().filter(|g| g.source.emulated().is_some_and(|(e, _)| e == emulator)).count();
         let m = Margin::symmetric(10.0, 6.0);
         group(ui, &name.to_uppercase(), footer.as_deref(), |ui| {
@@ -1230,7 +1245,7 @@ impl App {
             ui.label(RichText::new("Application").font(bold(15.0)).color(LABEL));
             ui.horizontal(|ui| {
                 let mut s = e.exe.display().to_string();
-                if ui.add(egui::TextEdit::singleline(&mut s).hint_text(format!("{}.exe", name.to_lowercase())).desired_width(470.0).margin(m)).changed() {
+                if ui.add(egui::TextEdit::singleline(&mut s).hint_text(hint).desired_width(470.0).margin(m)).changed() {
                     e.exe = PathBuf::from(s);
                 }
                 if ui.button("Parcourir…").clicked() {
@@ -1250,6 +1265,11 @@ impl App {
                 n => format!("{n} jeu{} dans la liste. Pour l'actualiser : onglet Jeux.", if n > 1 { "x" } else { "" }),
             };
             ui.label(RichText::new(text).color(SECONDARY));
+            if !emulator.is_eden() {
+                let text = "Le plein écran et la manette se règlent dans FullDex. La première fois, un jeu 3DS doit être préparé : FullDex s'en charge tout seul, en 5 à 15 minutes.";
+                ui.label(RichText::new(text).size(13.0).color(SECONDARY));
+                return;
+            }
             separator(ui);
             ui.checkbox(&mut e.fullscreen, "Lancer les jeux en plein écran");
             separator(ui);

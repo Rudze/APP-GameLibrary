@@ -4,6 +4,7 @@ mod ambient;
 mod anim;
 mod app;
 mod eglantine;
+mod fulldex;
 mod gamepad;
 mod islands;
 mod launcher;
