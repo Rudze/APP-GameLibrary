@@ -1,3 +1,9 @@
+## [1.0.14](https://github.com/Rudze/APP-GameLibrary/compare/v1.0.13...v1.0.14) (2026-12-30)
+
+### Bug Fixes
+
+* add navigation sounds and a new games page ([634d515](https://github.com/Rudze/APP-GameLibrary/commit/634d515a952fa3b29b60bbb702b593c096677099))
+
 ## [1.0.13](https://github.com/Rudze/APP-GameLibrary/compare/v1.0.12...v1.0.13) (2026-12-29)
 
 ### Bug Fixes
