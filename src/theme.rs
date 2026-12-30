@@ -168,6 +168,16 @@ pub fn circle_button(ui: &mut egui::Ui, icon: &str, tip: &str) -> Response {
     resp.on_hover_text(tip)
 }
 
+/// Round button with a white picture.
+pub fn picture_button(ui: &mut egui::Ui, picture: egui::ImageSource, tip: &str) -> Response {
+    let (rect, resp) = ui.allocate_exact_size(Vec2::splat(36.0), Sense::click());
+    ui.painter().circle_filled(rect.center(), 18.0, if resp.hovered() { SURFACE3 } else { SURFACE2 });
+    // The picture is larger than the button: mipmaps keep it smooth.
+    let options = egui::TextureOptions { mipmap_mode: Some(egui::TextureFilter::Linear), ..egui::TextureOptions::LINEAR };
+    egui::Image::new(picture).texture_options(options).tint(LABEL).paint_at(ui, Rect::from_center_size(rect.center(), Vec2::splat(20.0)));
+    resp.on_hover_text(tip)
+}
+
 /// Round button with a power symbol.
 pub fn power_button(ui: &mut egui::Ui) -> Response {
     let (rect, resp) = ui.allocate_exact_size(Vec2::splat(36.0), Sense::click());

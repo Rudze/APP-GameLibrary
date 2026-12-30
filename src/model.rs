@@ -9,8 +9,53 @@ use std::time::{SystemTime, UNIX_EPOCH};
 pub enum Source {
     Steam { app_id: u32 },
     Eglantine { rom: PathBuf },
+    Lichii { rom: PathBuf },
     Riot { product: String, patchline: String },
     Manual { exe: PathBuf, #[serde(default)] args: String },
+}
+
+impl Source {
+    /// The emulator and the file of a Switch game.
+    pub fn emulated(&self) -> Option<(Emulator, &Path)> {
+        match self {
+            Source::Eglantine { rom } => Some((Emulator::Eglantine, rom)),
+            Source::Lichii { rom } => Some((Emulator::Lichii, rom)),
+            _ => None,
+        }
+    }
+}
+
+/// Switch emulators. They are both forks of Eden: same files, same options.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Emulator {
+    Eglantine,
+    Lichii,
+}
+
+impl Emulator {
+    pub const ALL: [Emulator; 2] = [Emulator::Eglantine, Emulator::Lichii];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Emulator::Eglantine => "Eglantine",
+            Emulator::Lichii => "Lichii",
+        }
+    }
+
+    /// Start of the ids of its games.
+    pub fn prefix(self) -> &'static str {
+        match self {
+            Emulator::Eglantine => "eglantine:",
+            Emulator::Lichii => "lichii:",
+        }
+    }
+
+    pub fn source(self, rom: PathBuf) -> Source {
+        match self {
+            Emulator::Eglantine => Source::Eglantine { rom },
+            Emulator::Lichii => Source::Lichii { rom },
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -28,7 +73,7 @@ pub struct Game {
     pub hidden: bool,
     #[serde(default)]
     pub last_played: Option<u64>,
-    /// Found by a search (Steam, Riot, Eglantine) rather than added by hand.
+    /// Found by a search (Steam, Riot, emulators) rather than added by hand.
     #[serde(default)]
     pub detected: bool,
 }
@@ -60,13 +105,13 @@ pub fn to_uri(s: &str) -> String {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct EglantineSettings {
-    /// Eglantine.app (macOS) or eglantine.exe (Windows).
+pub struct EmulatorSettings {
+    /// The emulator: Eglantine.app (macOS), eglantine.exe or lichii.exe (Windows).
     #[serde(default)]
     pub exe: PathBuf,
     #[serde(default = "yes")]
     pub fullscreen: bool,
-    /// Name of the last Eglantine user who played.
+    /// Name of the last user who played.
     #[serde(default)]
     pub last_profile: Option<String>,
     /// Animal Crossing: ask which island to play on, see `islands`.
@@ -74,14 +119,14 @@ pub struct EglantineSettings {
     pub islands: bool,
 }
 
-impl EglantineSettings {
-    /// Eglantine is used only once its path is set in the settings.
+impl EmulatorSettings {
+    /// An emulator is used only once its path is set in the settings.
     pub fn enabled(&self) -> bool {
         !self.exe.as_os_str().is_empty()
     }
 }
 
-impl Default for EglantineSettings {
+impl Default for EmulatorSettings {
     fn default() -> Self {
         Self { exe: PathBuf::new(), fullscreen: true, last_profile: None, islands: true }
     }
@@ -218,7 +263,9 @@ pub struct Library {
     #[serde(default)]
     pub games: Vec<Game>,
     #[serde(default)]
-    pub eglantine: EglantineSettings,
+    pub eglantine: EmulatorSettings,
+    #[serde(default)]
+    pub lichii: EmulatorSettings,
     #[serde(default)]
     pub controls: Controls,
     #[serde(default)]
@@ -226,6 +273,20 @@ pub struct Library {
 }
 
 impl Library {
+    pub fn emulator(&self, emulator: Emulator) -> &EmulatorSettings {
+        match emulator {
+            Emulator::Eglantine => &self.eglantine,
+            Emulator::Lichii => &self.lichii,
+        }
+    }
+
+    pub fn emulator_mut(&mut self, emulator: Emulator) -> &mut EmulatorSettings {
+        match emulator {
+            Emulator::Eglantine => &mut self.eglantine,
+            Emulator::Lichii => &mut self.lichii,
+        }
+    }
+
     pub fn load(path: &Path) -> Self {
         let Ok(text) = std::fs::read_to_string(path) else { return Self::default() };
         if let Ok(lib) = serde_json::from_str::<Library>(&text) {

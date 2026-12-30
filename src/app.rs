@@ -4,7 +4,7 @@ use crate::eglantine;
 use crate::gamepad::{Nav, Pad};
 use crate::islands::{self, Islands};
 use crate::launcher;
-use crate::model::{default_map, now, to_uri, Game, Library, Source, SWITCH_BUTTONS};
+use crate::model::{default_map, now, to_uri, Emulator, Game, Library, Source, SWITCH_BUTTONS};
 use crate::{riot, scan};
 use crate::sound::{self, Place, Sound};
 use crate::system::{self, Power};
@@ -53,17 +53,17 @@ const TABS: [(Tab, &str); 4] =
 enum Store {
     Steam,
     Riot,
-    Eglantine,
+    Emulator(Emulator),
 }
 
 impl Store {
-    const ALL: [Store; 3] = [Store::Steam, Store::Riot, Store::Eglantine];
+    const ALL: [Store; 4] = [Store::Steam, Store::Riot, Store::Emulator(Emulator::Eglantine), Store::Emulator(Emulator::Lichii)];
 
     fn label(self) -> &'static str {
         match self {
             Store::Steam => "Steam",
             Store::Riot => "Riot Games",
-            Store::Eglantine => "Eglantine",
+            Store::Emulator(e) => e.name(),
         }
     }
 
@@ -72,13 +72,13 @@ impl Store {
         match self {
             Store::Steam => "steam:",
             Store::Riot => "riot:",
-            Store::Eglantine => "eglantine:",
+            Store::Emulator(e) => e.prefix(),
         }
     }
 }
 
 enum Modal {
-    /// "Qui joue ?": Eglantine users before starting a game.
+    /// "Qui joue ?": users of the emulator before starting a game.
     Profile { game: String, idx: usize, users: Vec<eglantine::Profile>, islands: Option<IslandPick> },
     Details { game: String, idx: usize, name: String, cover: String },
     /// Waiting for a controller press to map a Switch button.
@@ -159,7 +159,7 @@ impl App {
         egui_extras::install_image_loaders(&cc.egui_ctx);
         setup(&cc.egui_ctx);
         let fullscreen = lib.settings.start_fullscreen || lib.settings.return_home;
-        let raw_input = lib.eglantine.enabled() && eglantine::raw_input(&eglantine::dirs(&lib.eglantine.exe).config_file);
+        let raw_input = Emulator::ALL.iter().map(|&e| (e, lib.emulator(e))).any(|(e, s)| s.enabled() && eglantine::raw_input(&eglantine::dirs(e, s).config_file));
         let resumed = Arc::new(AtomicBool::new(false));
         system::watch_resume(cc.egui_ctx.clone(), resumed.clone());
         let mut app = Self {
@@ -217,18 +217,18 @@ impl App {
         match store {
             Store::Steam => scan::steam_root().is_some(),
             Store::Riot => riot::client().is_some(),
-            Store::Eglantine => self.lib.eglantine.enabled(),
+            Store::Emulator(e) => self.lib.emulator(e).enabled(),
         }
     }
 
     /// Updates the games of these stores: adds the new ones, removes those not installed anymore.
     fn search(&mut self, stores: &[Store]) {
         let mut added = 0;
-        for store in stores {
+        for &store in stores {
             let found = match store {
                 Store::Steam => scan::scan_steam(),
                 Store::Riot => riot::scan(),
-                Store::Eglantine => scan::scan_eglantine(&eglantine::dirs(&self.lib.eglantine.exe)),
+                Store::Emulator(e) => scan::scan_emulator(e, &self.dirs(e)),
             };
             added += self.lib.merge_detected(store.prefix(), found);
         }
@@ -244,8 +244,8 @@ impl App {
         let games = &self.lib.games;
         let mut v: Vec<usize> = (0..games.len())
             .filter(|&i| !games[i].hidden)
-            // Eglantine games only show once Eglantine is set up.
-            .filter(|&i| self.lib.eglantine.enabled() || !matches!(games[i].source, Source::Eglantine { .. }))
+            // The games of an emulator only show once it is set up.
+            .filter(|&i| games[i].source.emulated().is_none_or(|(e, _)| self.lib.emulator(e).enabled()))
             .collect();
         v.sort_by(|&a, &b| {
             let (ga, gb) = (&games[a], &games[b]);
@@ -258,22 +258,22 @@ impl App {
         self.lib.games.iter().position(|g| g.id == id)
     }
 
-    fn eglantine_profiles(&self) -> Vec<eglantine::Profile> {
-        eglantine::profiles(&eglantine::dirs(&self.lib.eglantine.exe).data)
+    fn dirs(&self, emulator: Emulator) -> eglantine::Dirs {
+        eglantine::dirs(emulator, self.lib.emulator(emulator))
     }
 
     fn start(&mut self, id: String) {
         let Some(gi) = self.game_idx(&id) else { return };
-        if matches!(self.lib.games[gi].source, Source::Eglantine { .. }) {
-            let users = self.eglantine_profiles();
+        if let Some((emulator, _)) = self.lib.games[gi].source.emulated() {
+            let users = eglantine::profiles(&self.dirs(emulator).data);
             if !users.is_empty() {
-                // The pictures may have been changed in Eglantine since the last time.
+                // The pictures may have been changed in the emulator since the last time.
                 for p in users.iter().filter_map(|u| u.picture.as_ref()) {
                     self.ctx.forget_image(&to_uri(&p.display().to_string()));
                 }
                 let idx = self
                     .lib
-                    .eglantine
+                    .emulator(emulator)
                     .last_profile
                     .as_ref()
                     .and_then(|n| users.iter().position(|u| u.name == *n))
@@ -296,7 +296,7 @@ impl App {
                 self.launch(&game, Some(user));
                 return None;
             }
-            None => match Islands::new(&eglantine::dirs(&self.lib.eglantine.exe)).and_then(|i| i.existing(&ids)) {
+            None => match Islands::new(&self.dirs(Emulator::Eglantine)).and_then(|i| i.existing(&ids)) {
                 Ok(exists) => return Some(Modal::Profile { game, idx, users, islands: Some(IslandPick { player: user, exists }) }),
                 Err(e) => Err(e),
             },
@@ -309,22 +309,22 @@ impl App {
     }
 
     fn prepare_island(&self, ids: &[&str], idx: usize) -> Result<(), String> {
-        let exe = &self.lib.eglantine.exe;
-        if system::is_running(exe)? {
+        if system::is_running(&self.lib.eglantine.exe)? {
             return Err("ferme d'abord Eglantine".into());
         }
-        Islands::new(&eglantine::dirs(exe))?.activate(ids[0], ids[idx])
+        Islands::new(&self.dirs(Emulator::Eglantine))?.activate(ids[0], ids[idx])
     }
 
-    /// `user` = (index, name) of the Eglantine user.
+    /// `user` = (index, name) of the user of the emulator.
     fn launch(&mut self, id: &str, user: Option<(usize, String)>) {
         let Some(gi) = self.game_idx(id) else { return };
         let game = self.lib.games[gi].clone();
         let mut note = String::new();
-        if matches!(game.source, Source::Eglantine { .. }) && self.lib.controls.enabled {
+        let emulator = game.source.emulated().map(|(e, _)| e);
+        if let Some(emulator) = emulator.filter(|_| self.lib.controls.enabled) {
             let players = self.pad.eglantine_players(&self.lib.controls);
             if !players.is_empty() {
-                let file = eglantine::dirs(&self.lib.eglantine.exe).config_file;
+                let file = self.dirs(emulator).config_file;
                 match eglantine::write_controls(&file, &players) {
                     Ok(()) => note = format!(" · manette{} configurée{}", plural(players.len()), plural(players.len())),
                     Err(e) => note = format!(" · config manette non écrite ({e})"),
@@ -340,8 +340,8 @@ impl App {
                 self.gate.launched = Some(Instant::now());
                 self.launched = true;
                 self.lib.games[gi].last_played = Some(now());
-                if let Some((_, name)) = &user {
-                    self.lib.eglantine.last_profile = Some(name.clone());
+                if let (Some(emulator), Some((_, name))) = (emulator, &user) {
+                    self.lib.emulator_mut(emulator).last_profile = Some(name.clone());
                 }
                 let who = user.map(|u| format!(" · {}", u.1)).unwrap_or_default();
                 self.notify(format!("Lancement de {}{who}{note}", game.name));
@@ -350,6 +350,18 @@ impl App {
                 self.save();
             }
             Err(e) => self.notify(format!("Erreur : {e}")),
+        }
+    }
+
+    fn open_discord(&mut self) {
+        system::allow_focus();
+        match launcher::discord() {
+            Ok(()) => {
+                // Like for a game: ignore the controller until its window is there.
+                self.gate.launched = Some(Instant::now());
+                self.notify("Ouverture de Discord");
+            }
+            Err(e) => self.notify(e),
         }
     }
 
@@ -436,6 +448,7 @@ impl App {
                 }
             }
             Nav::Menu => self.screen = Screen::Settings,
+            Nav::Discord => self.open_discord(),
             Nav::Back | Nav::Power | Nav::PrevTab | Nav::NextTab => {}
         }
         if before != self.selected {
@@ -732,6 +745,9 @@ impl App {
                             if circle_button(ui, "⚙", "Réglages").clicked() {
                                 self.screen = Screen::Settings;
                             }
+                            if picture_button(ui, egui::include_image!("../assets/discord.png"), "Discord").clicked() {
+                                self.open_discord();
+                            }
                         } else if pill(ui, "Terminé", true, false).clicked() {
                             self.leave_settings();
                         }
@@ -752,7 +768,7 @@ impl App {
                         (Screen::Settings, _) => &[("Select", "Alimentation"), ("B", "Retour"), ("LB / RB", "Onglet")],
                         (_, Some(Modal::Profile { .. })) => &[("B", "Annuler"), ("A", "Jouer")],
                         (_, Some(_)) => &[("B", "Fermer"), ("A", "Valider")],
-                        _ => &[("Select", "Alimentation"), ("Start", "Réglages"), ("X", "Détails"), ("A", "Jouer")],
+                        _ => &[("Select", "Alimentation"), ("Start", "Réglages"), ("Y", "Discord"), ("X", "Détails"), ("A", "Jouer")],
                     };
                     for (k, l) in hints {
                         ui.label(RichText::new(*l).size(14.0).color(SECONDARY));
@@ -774,7 +790,8 @@ impl App {
         let source = match game.source {
             Source::Steam { .. } => "Steam",
             Source::Riot { .. } => "Riot Games",
-            Source::Eglantine { .. } => "Eglantine",
+            Source::Eglantine { .. } => Emulator::Eglantine.name(),
+            Source::Lichii { .. } => Emulator::Lichii.name(),
             Source::Manual { .. } => "Application",
         };
         egui::Frame::none().inner_margin(Margin { left: SIDE, right: SIDE, top: 10.0, bottom: 4.0 }).show(ui, |ui| {
@@ -1017,6 +1034,7 @@ impl App {
                                 Source::Steam { app_id } => format!("Steam · {app_id}"),
                                 Source::Riot { product, .. } => format!("Riot Games · {product}"),
                                 Source::Eglantine { rom } => format!("Eglantine · {}", rom.display()),
+                                Source::Lichii { rom } => format!("Lichii · {}", rom.display()),
                                 Source::Manual { exe, .. } => exe.display().to_string(),
                             };
                             ui.label(RichText::new(src).size(13.0).color(SECONDARY));
@@ -1139,7 +1157,10 @@ impl App {
                                 self.settings_manual(ui);
                                 self.settings_hidden(ui);
                             }
-                            Tab::Emulator => self.settings_eglantine(ui),
+                            Tab::Emulator => {
+                                Emulator::ALL.into_iter().for_each(|e| self.settings_emulator(ui, e));
+                                self.settings_islands(ui);
+                            }
                             Tab::Controller => self.settings_controller(ui),
                             Tab::General => self.settings_general(ui),
                         }
@@ -1164,7 +1185,7 @@ impl App {
                     let text = match (ready, count) {
                         (_, n) if n > 0 => format!("{n} {}", if n > 1 { "jeux" } else { "jeu" }),
                         (true, _) => "Aucun jeu ajouté".to_string(),
-                        (false, _) if store == Store::Eglantine => "Indique son chemin dans l'onglet Émulateur".to_string(),
+                        (false, _) if matches!(store, Store::Emulator(_)) => "Indique son chemin dans l'onglet Émulateur".to_string(),
                         (false, _) => "Non installé".to_string(),
                     };
                     ui.label(RichText::new(text).color(SECONDARY));
@@ -1193,22 +1214,23 @@ impl App {
         }
     }
 
-    fn settings_eglantine(&mut self, ui: &mut egui::Ui) {
-        let dirs = eglantine::dirs(&self.lib.eglantine.exe);
+    fn settings_emulator(&mut self, ui: &mut egui::Ui, emulator: Emulator) {
+        let name = emulator.name();
+        let dirs = self.dirs(emulator);
         let footer = self
             .lib
-            .eglantine
+            .emulator(emulator)
             .enabled()
             .then(|| format!("Config : {}", dirs.config_file.display()));
         let profiles = eglantine::profiles(&dirs.data);
-        let games = self.lib.games.iter().filter(|g| matches!(g.source, Source::Eglantine { .. })).count();
+        let games = self.lib.games.iter().filter(|g| g.source.emulated().is_some_and(|(e, _)| e == emulator)).count();
         let m = Margin::symmetric(10.0, 6.0);
-        group(ui, "EGLANTINE", footer.as_deref(), |ui| {
-            let e = &mut self.lib.eglantine;
+        group(ui, &name.to_uppercase(), footer.as_deref(), |ui| {
+            let e = self.lib.emulator_mut(emulator);
             ui.label(RichText::new("Application").font(bold(15.0)).color(LABEL));
             ui.horizontal(|ui| {
                 let mut s = e.exe.display().to_string();
-                if ui.add(egui::TextEdit::singleline(&mut s).hint_text("Eglantine.app / eglantine.exe").desired_width(470.0).margin(m)).changed() {
+                if ui.add(egui::TextEdit::singleline(&mut s).hint_text(format!("{}.exe", name.to_lowercase())).desired_width(470.0).margin(m)).changed() {
                     e.exe = PathBuf::from(s);
                 }
                 if ui.button("Parcourir…").clicked() {
@@ -1218,7 +1240,7 @@ impl App {
                 }
             });
             if !e.enabled() {
-                ui.label(RichText::new("Pour utiliser Eglantine, indique où se trouve l'application.").color(SECONDARY));
+                ui.label(RichText::new(format!("Pour utiliser {name}, indique où se trouve l'application.")).color(SECONDARY));
                 return;
             }
             separator(ui);
@@ -1233,14 +1255,17 @@ impl App {
             separator(ui);
             ui.label(RichText::new("Profils").font(bold(15.0)).color(LABEL));
             if profiles.is_empty() {
-                ui.label(RichText::new("Aucun profil trouvé : crée-les dans Eglantine.").color(SECONDARY));
+                ui.label(RichText::new(format!("Aucun profil trouvé : crée-les dans {name}.")).color(SECONDARY));
             } else {
                 ui.label(RichText::new(profiles.iter().map(|p| p.name.as_str()).collect::<Vec<_>>().join("  ·  ")).color(LABEL));
                 ui.label(RichText::new("L'app demande « Qui joue ? » avant de lancer un jeu.").size(13.0).color(SECONDARY));
             }
         });
+    }
+
+    fn settings_islands(&mut self, ui: &mut egui::Ui) {
         if self.game_idx(islands::GAME_ID).is_some() {
-            let islands = Islands::new(&dirs);
+            let islands = Islands::new(&self.dirs(Emulator::Eglantine));
             let footer = match &islands {
                 Ok(i) => format!("Copies de sécurité : {}", i.folder().display()),
                 Err(e) => format!("Impossible : {e}"),
@@ -1263,7 +1288,7 @@ impl App {
         group(
             ui,
             "MANETTE",
-            Some("Avant chaque jeu Eglantine, cette config est écrite pour chaque manette branchée (joueur 1, 2…). Une sauvegarde de la config d'origine est gardée."),
+            Some("Avant chaque jeu Eglantine ou Lichii, cette config est écrite pour chaque manette branchée (joueur 1, 2…). Une sauvegarde de la config d'origine est gardée."),
             |ui| {
                 if names.is_empty() {
                     ui.label(RichText::new("Aucune manette branchée").color(SECONDARY));
@@ -1272,7 +1297,7 @@ impl App {
                         ui.label(RichText::new(format!("Joueur {} : {n}", i + 1)).color(LABEL));
                     }
                 }
-                ui.checkbox(&mut self.lib.controls.enabled, "Envoyer la config manette à Eglantine");
+                ui.checkbox(&mut self.lib.controls.enabled, "Envoyer la config manette à l'émulateur");
                 separator(ui);
                 egui::Grid::new("mapping").num_columns(3).spacing([24.0, 8.0]).min_col_width(140.0).show(ui, |ui| {
                     for (key, label) in SWITCH_BUTTONS {

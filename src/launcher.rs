@@ -1,6 +1,6 @@
-//! Starts games: Steam URIs, Riot Client, Eglantine (with an optional user) and executables.
+//! Starts games: Steam URIs, Riot Client, emulators (with an optional user) and executables. Opens Discord too.
 
-use crate::model::{Game, Library, Source};
+use crate::model::{Emulator, Game, Library, Source};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -33,8 +33,8 @@ pub fn split_args(s: &str) -> Vec<String> {
     out
 }
 
-/// Eglantine arguments: `[-f] [-u <user index>] -g <game>`.
-pub fn eglantine_args(rom: &Path, fullscreen: bool, user: Option<usize>) -> Vec<String> {
+/// Arguments of Eglantine and Lichii: `[-f] [-u <user index>] -g <game>`.
+pub fn emulator_args(rom: &Path, fullscreen: bool, user: Option<usize>) -> Vec<String> {
     let mut a = Vec::new();
     if fullscreen {
         a.push("-f".to_string());
@@ -57,14 +57,33 @@ pub fn launch(game: &Game, lib: &Library, user: Option<usize>) -> Result<Option<
             spawn(&client, crate::riot::launch_args(product, patchline)).map(|_| None)
         }
         Source::Manual { exe, args } => spawn(exe, split_args(args)).map(Some),
-        Source::Eglantine { rom } => {
-            let exe = &lib.eglantine.exe;
-            if !lib.eglantine.enabled() {
-                return Err("Eglantine n'est pas configuré (Réglages)".into());
-            }
-            spawn(exe, eglantine_args(rom, lib.eglantine.fullscreen, user)).map(Some)
-        }
+        Source::Eglantine { rom } => emulate(Emulator::Eglantine, rom, lib, user).map(Some),
+        Source::Lichii { rom } => emulate(Emulator::Lichii, rom, lib, user).map(Some),
     }
+}
+
+fn emulate(emulator: Emulator, rom: &Path, lib: &Library, user: Option<usize>) -> Result<u32, String> {
+    let settings = lib.emulator(emulator);
+    if !settings.enabled() {
+        return Err(format!("{} n'est pas configuré (Réglages)", emulator.name()));
+    }
+    spawn(&settings.exe, emulator_args(rom, settings.fullscreen, user))
+}
+
+/// Opens Discord, or brings it to the front if it is already running.
+pub fn discord() -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        // The program Discord registers for its own links: `"C:\...\Discord.exe" --url -- "%1"`.
+        let command: Option<String> = winreg::RegKey::predef(winreg::enums::HKEY_CLASSES_ROOT)
+            .open_subkey(r"discord\shell\open\command")
+            .and_then(|k| k.get_value(""))
+            .ok();
+        let exe = command.and_then(|c| split_args(&c).into_iter().next()).map(PathBuf::from).filter(|p| p.is_file());
+        spawn(&exe.ok_or("Discord n'est pas installé")?, Vec::new()).map(|_| ())
+    }
+    #[cfg(not(windows))]
+    open_uri("discord://")
 }
 
 fn open_uri(uri: &str) -> Result<(), String> {
@@ -133,7 +152,7 @@ mod tests {
 
     #[test]
     fn eglantine() {
-        assert_eq!(eglantine_args(Path::new("/g/a b.nsp"), true, Some(1)), vec!["-f", "-u", "1", "-g", "/g/a b.nsp"]);
-        assert_eq!(eglantine_args(Path::new("/g/a.xci"), false, None), vec!["-g", "/g/a.xci"]);
+        assert_eq!(emulator_args(Path::new("/g/a b.nsp"), true, Some(1)), vec!["-f", "-u", "1", "-g", "/g/a b.nsp"]);
+        assert_eq!(emulator_args(Path::new("/g/a.xci"), false, None), vec!["-g", "/g/a.xci"]);
     }
 }

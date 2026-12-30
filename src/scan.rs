@@ -1,7 +1,7 @@
-//! Search for installed games: Steam, and the games Eglantine knows about.
+//! Search for installed games: Steam, and the games the emulators know about.
 
 use crate::eglantine::{self, Dirs, FolderKind};
-use crate::model::{Game, Source};
+use crate::model::{Game, Source, Emulator};
 use crate::nca::{self, HeaderKey};
 use std::path::{Path, PathBuf};
 
@@ -168,13 +168,13 @@ fn named_as_addon(path: &Path) -> bool {
     })
 }
 
-/// The games Eglantine shows: its games folders and the games installed in it.
-/// Updates and DLC are left out. Names and icons come from Eglantine's own cache when it has them.
-pub fn scan_eglantine(dirs: &Dirs) -> Vec<Game> {
+/// The games an emulator shows: its games folders and the games installed in it.
+/// Updates and DLC are left out. Names and icons come from its own cache when it has them.
+pub fn scan_emulator(emulator: Emulator, dirs: &Dirs) -> Vec<Game> {
     let key = HeaderKey::load(&dirs.data);
     let config = std::fs::read_to_string(&dirs.config_file).unwrap_or_default();
     let mut out: Vec<Game> = Vec::new();
-    for folder in eglantine::game_folders(&config, &dirs.data) {
+    for folder in eglantine::game_folders(&config, dirs) {
         let mut files = Vec::new();
         let (exts, depth): (&[&str], u32) = match folder.kind {
             FolderKind::Games { deep: true } => (eglantine::EXTENSIONS, 16),
@@ -183,6 +183,11 @@ pub fn scan_eglantine(dirs: &Dirs) -> Vec<Game> {
         };
         walk(&folder.path, exts, depth, &mut files);
         files.sort();
+        // Picture of the game an emulator was delivered with.
+        let picture = match (&dirs.app, files.as_slice()) {
+            (Some(app), [_]) if folder.path == app.join("games") => Some(app.join("icon.ico")).filter(|p| p.is_file()),
+            _ => None,
+        };
         for rom in files {
             let ids = key.as_ref().and_then(|k| nca::games(&rom, k));
             let id = match (&ids, &folder.kind) {
@@ -193,7 +198,12 @@ pub fn scan_eglantine(dirs: &Dirs) -> Vec<Game> {
                 (None, _) if named_as_addon(&rom) => continue,
                 (None, _) => None,
             };
-            let game = eglantine_game(rom, id, &folder.kind, &dirs.cache);
+            // Only its name and size can tell that an unidentified file is a copy of another one.
+            if id.is_none() && out.iter().any(|g| g.source.emulated().is_some_and(|(_, other)| same_file(other, &rom))) {
+                continue;
+            }
+            let mut game = emulated_game(emulator, rom, id, &folder.kind, &dirs.cache);
+            game.icon = game.icon.or_else(|| picture.clone());
             if !out.iter().any(|g| g.id == game.id) {
                 out.push(game);
             }
@@ -202,7 +212,12 @@ pub fn scan_eglantine(dirs: &Dirs) -> Vec<Game> {
     out
 }
 
-fn eglantine_game(rom: PathBuf, id: Option<u64>, kind: &FolderKind, cache: &Path) -> Game {
+fn same_file(a: &Path, b: &Path) -> bool {
+    let size = |p: &Path| p.metadata().map(|m| m.len()).ok();
+    a.file_name() == b.file_name() && size(a).is_some() && size(a) == size(b)
+}
+
+fn emulated_game(emulator: Emulator, rom: PathBuf, id: Option<u64>, kind: &FolderKind, cache: &Path) -> Game {
     let cached = |ext: &str| id.map(|id| cache.join("game_list").join(format!("{id:016X}.{ext}")));
     let name = cached("appname.txt")
         .and_then(|p| std::fs::read_to_string(p).ok())
@@ -214,9 +229,9 @@ fn eglantine_game(rom: PathBuf, id: Option<u64>, kind: &FolderKind, cache: &Path
         });
     let icon = cached("jpeg").filter(|p| p.metadata().is_ok_and(|m| m.len() > 0));
     Game {
-        id: id.map(|id| format!("eglantine:{id:016X}")).unwrap_or_else(|| format!("eglantine:{}", rom.display())),
+        id: emulator.prefix().to_string() + &id.map(|id| format!("{id:016X}")).unwrap_or_else(|| rom.display().to_string()),
         name,
-        source: Source::Eglantine { rom },
+        source: emulator.source(rom),
         cover: None,
         icon,
         hidden: false,
@@ -271,8 +286,35 @@ mod tests {
         write("cache/game_list/0100000000024000.jpeg", b"x");
         let config = format!("[UI]\nPaths\\gamedirs\\1\\path=UserNAND\nPaths\\gamedirs\\2\\path={}\nPaths\\gamedirs\\2\\deep_scan=true\nPaths\\gamedirs\\size=2\n", root.join("roms").display());
         write("config.ini", config.as_bytes());
-        let games = scan_eglantine(&Dirs { config_file: root.join("config.ini"), cache: root.join("cache"), data: root.clone() });
+        let games = scan_emulator(Emulator::Eglantine, &Dirs { config_file: root.join("config.ini"), cache: root.join("cache"), data: root.clone(), app: None });
         let names: Vec<_> = games.iter().map(|g| (g.id.as_str(), g.name.as_str(), g.icon.is_some())).collect();
         assert_eq!(names, vec![("eglantine:0100000000024000", "Épée", true), ("eglantine:0100000000012000", "Game A", false)]);
+    }
+
+    #[test]
+    fn portable_emulator_games() {
+        let root = std::env::temp_dir().join("gamelib-test-scan-portable");
+        let _ = std::fs::remove_dir_all(&root);
+        let write = |p: &str, bytes: &[u8]| {
+            let p = root.join(p);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, bytes).unwrap();
+        };
+        write("new/games/Game.nup", b"same");
+        write("new/icon.ico", b"x");
+        write("old/Game.nup", b"same");
+        write("old/Other.nup", b"other");
+        write("config.ini", format!("Paths\\gamedirs\\size=1\nPaths\\gamedirs\\1\\path={}\n", root.join("old").display()).as_bytes());
+        let app = root.join("new");
+        let games = scan_emulator(Emulator::Lichii, &Dirs { config_file: root.join("config.ini"), cache: root.join("cache"), data: app.join("user"), app: Some(app.clone()) });
+        let got: Vec<_> = games.iter().map(|g| (g.name.as_str(), g.source.clone(), g.icon.clone())).collect();
+        assert_eq!(
+            got,
+            vec![
+                ("Game", Source::Lichii { rom: app.join("games").join("Game.nup") }, Some(app.join("icon.ico"))),
+                ("Other", Source::Lichii { rom: root.join("old").join("Other.nup") }, None),
+            ]
+        );
+        assert!(games.iter().all(|g| g.id.starts_with("lichii:")));
     }
 }

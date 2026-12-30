@@ -35,9 +35,11 @@ It is written in **Rust** with **egui** and **SDL3**, in an **Apple-style black*
 
 * ✅ **One page**: every game, sorted by **last launched**
 * ✅ **Eglantine** (Switch 2 emulator, fork of Eden) games: same list, names and icons as in the emulator, without updates and DLC
+* ✅ **Lichii** (another fork of Eden, delivered with its games): same profiles and controller setup, its `games` folder is found even after moving it
+* ✅ **Discord button** on the games page (Y on the controller)
 * ✅ **"Who's playing?"**: Eglantine user profiles are read from the emulator, the game starts with the chosen one (`-u`)
 * ✅ **Animal Crossing: one island per user**: pick the island before playing, with safety copies
-* ✅ **Controller setup in the app**: remap the Switch buttons, the config is written to Eglantine (`qt-config.ini`) before each game, one player per connected controller
+* ✅ **Controller setup in the app**: remap the Switch buttons, the config is written to the emulator (`qt-config.ini`) before each game, one player per connected controller
 * ✅ **Controller hints** shown only when a controller is plugged in
 * ✅ **Power menu** (Select button): sleep, restart, shut down, like in Steam Big Picture
 * ✅ **Console mode** (off by default): starts with the computer and comes back fullscreen on the games page after sleep or unlock
@@ -59,16 +61,16 @@ APP-GameLibrary/
 │   ├── model.rs      # Games, controller layout, JSON storage
 │   ├── ambient.rs    # Blurred background of the games page
 │   ├── anim.rs       # Animated covers
-│   ├── eglantine.rs  # Eglantine folders, profiles and controller config
-│   ├── scan.rs       # Steam and Eglantine games search
+│   ├── eglantine.rs  # Eglantine and Lichii folders, profiles and controller config
+│   ├── scan.rs       # Steam and emulator games search
 │   ├── nca.rs        # Tells Switch games from updates and DLC
 │   ├── riot.rs       # Riot games search and launch
-│   ├── launcher.rs   # Starts Steam, Riot, Eglantine and other games
+│   ├── launcher.rs   # Starts Steam, Riot, emulator and other games, opens Discord
 │   ├── islands.rs    # Animal Crossing: one island per user
 │   ├── sound.rs      # Navigation sounds
 │   ├── system.rs     # Power actions, start at login, wake / unlock detection
 │   └── gamepad.rs    # Controllers through SDL3
-├── assets/           # App icon
+├── assets/           # App icon, Discord logo
 ├── packaging/        # Windows installer, Linux AppImage and .desktop
 ├── tools/            # Icon generator
 ├── build.sh          # Builds and installs the macOS app
@@ -99,7 +101,7 @@ cd APP-GameLibrary
 cargo run --release   # Windows / Linux
 ```
 
-Controls: **A** play, **B** back, **X** details, **Start** settings, **Select** power menu, **F11** fullscreen.
+Controls: **A** play, **B** back, **X** details, **Y** Discord, **Start** settings, **Select** power menu, **F11** fullscreen.
 
 ---
 

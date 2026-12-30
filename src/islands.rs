@@ -217,7 +217,7 @@ mod tests {
     fn setup(name: &str) -> Islands {
         let data = std::env::temp_dir().join(format!("gamelib-test-islands-{name}"));
         let _ = fs::remove_dir_all(&data);
-        let i = Islands::new(&Dirs { config_file: data.join("none.ini"), cache: data.join("cache"), data }).unwrap();
+        let i = Islands::new(&Dirs { config_file: data.join("none.ini"), cache: data.join("cache"), data, app: None }).unwrap();
         put(&i.live, "rudy");
         i
     }
