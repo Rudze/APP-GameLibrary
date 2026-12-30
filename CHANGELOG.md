@@ -1,3 +1,9 @@
+## [1.0.17](https://github.com/Rudze/APP-GameLibrary/compare/v1.0.16...v1.0.17) (2026-12-30)
+
+### Bug Fixes
+
+* add a button to choose the sound output and microphone of every app ([5858da7](https://github.com/Rudze/APP-GameLibrary/commit/5858da7cd69a4490320ba63aba5b9709570c2ebd))
+
 ## [1.0.16](https://github.com/Rudze/APP-GameLibrary/compare/v1.0.15...v1.0.16) (2026-12-30)
 
 ### Bug Fixes
