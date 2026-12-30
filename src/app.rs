@@ -1,5 +1,6 @@
 use crate::ambient::Ambient;
 use crate::anim;
+use crate::audio::{self, Kind};
 use crate::eglantine;
 use crate::fulldex;
 use crate::gamepad::{Nav, Pad};
@@ -92,6 +93,8 @@ enum Modal {
     Remap { key: String },
     /// Sleep / restart / shut down, like in Steam Big Picture.
     Power { idx: usize },
+    /// Sound output and microphone of the whole computer. Outputs come first in the list.
+    Audio { idx: usize, devices: Vec<audio::Device> },
 }
 
 const POWER_ITEMS: [(&str, Option<Power>); 5] = [
@@ -199,6 +202,7 @@ impl App {
             }
             Ok("search") => app.search(&Store::ALL),
             Ok("power") => app.modal = Some(Modal::Power { idx: 0 }),
+            Ok("audio") => app.open_audio(),
             Ok("profile") => {
                 if let Some(g) = app.lib.games.first() {
                     let users = ["Rudy", "Léa", "Tom"].map(|n| eglantine::Profile { id: n.into(), name: n.into(), picture: None }).into();
@@ -373,6 +377,30 @@ impl App {
         }
     }
 
+    fn open_audio(&mut self) {
+        match audio::devices() {
+            Ok(devices) if devices.is_empty() => self.notify("Aucun périphérique audio"),
+            Ok(devices) => {
+                let idx = devices.iter().position(|d| d.sounds).unwrap_or(0);
+                self.modal = Some(Modal::Audio { idx, devices });
+            }
+            Err(e) => self.notify(format!("Erreur : {e}")),
+        }
+    }
+
+    /// Every app uses this device from now on. The window stays open to choose the other one too.
+    fn pick_audio(&mut self, idx: usize, devices: Vec<audio::Device>) -> Option<Modal> {
+        let device = devices.get(idx)?;
+        match audio::select(device) {
+            Ok(()) => self.notify(format!("{} : {}", if device.kind == Kind::Output { "Sortie" } else { "Micro" }, device.name)),
+            Err(e) => self.notify(format!("Erreur : {e}")),
+        }
+        let id = device.id.clone();
+        let devices = audio::devices().unwrap_or(devices);
+        let idx = devices.iter().position(|d| d.id == id).unwrap_or(0);
+        (!devices.is_empty()).then_some(Modal::Audio { idx, devices })
+    }
+
     fn collect_input(&mut self, ctx: &egui::Context) -> Vec<Nav> {
         let mut navs = self.pad.poll();
         if !self.gate.open(ctx.input(|i| i.focused)) {
@@ -457,6 +485,7 @@ impl App {
             }
             Nav::Menu => self.screen = Screen::Settings,
             Nav::Discord => self.open_discord(),
+            Nav::PrevTab if cfg!(windows) => self.open_audio(),
             Nav::Back | Nav::Power | Nav::PrevTab | Nav::NextTab => {}
         }
         if before != self.selected {
@@ -508,6 +537,17 @@ impl App {
                     _ => {}
                 }
                 Some(Modal::Power { idx })
+            }
+            Modal::Audio { mut idx, devices } => {
+                match nav {
+                    Nav::Up | Nav::Down | Nav::Left | Nav::Right => {
+                        idx = move_audio(idx, devices.iter().filter(|d| d.kind == Kind::Output).count(), devices.len(), nav)
+                    }
+                    Nav::Accept => return self.pick_audio(idx, devices),
+                    Nav::Back | Nav::PrevTab => return None,
+                    _ => {}
+                }
+                Some(Modal::Audio { idx, devices })
             }
             // Controller presses are captured in `update`, not used for navigation.
             m @ Modal::Remap { .. } => Some(m),
@@ -598,6 +638,18 @@ impl App {
 }
 
 const DETAIL_ACTIONS: [&str; 5] = ["▶  Jouer", "Enregistrer", "Masquer", "Supprimer", "Fermer"];
+
+/// Two lists side by side, one after the other in the same vector: the first has `outputs` devices.
+fn move_audio(idx: usize, outputs: usize, total: usize, nav: Nav) -> usize {
+    let (first, last) = if idx < outputs { (0, outputs) } else { (outputs, total) };
+    match nav {
+        Nav::Up => idx.saturating_sub(1).max(first),
+        Nav::Down => (idx + 1).min(last - 1),
+        Nav::Right if idx < outputs && outputs < total => (outputs + idx).min(total - 1),
+        Nav::Left if idx >= outputs && outputs > 0 => (idx - outputs).min(outputs - 1),
+        _ => idx,
+    }
+}
 
 fn island_name(user: &str) -> String {
     let vowel = user.chars().next().is_some_and(|c| "aàâeéèêiîoôuyh".contains(c.to_ascii_lowercase()));
@@ -756,6 +808,9 @@ impl App {
                             if picture_button(ui, egui::include_image!("../assets/discord.png"), "Discord").clicked() {
                                 self.open_discord();
                             }
+                            if cfg!(windows) && sound_button(ui).clicked() {
+                                self.open_audio();
+                            }
                         } else if pill(ui, "Terminé", true, false).clicked() {
                             self.leave_settings();
                         }
@@ -773,9 +828,13 @@ impl App {
                     let hints: &[(&str, &str)] = match (&self.screen, &self.modal) {
                         (_, Some(Modal::Remap { .. })) => &[],
                         (_, Some(Modal::Power { .. })) => &[("B", "Annuler"), ("A", "Valider")],
+                        (_, Some(Modal::Audio { .. })) => &[("B", "Fermer"), ("A", "Choisir")],
                         (Screen::Settings, _) => &[("Select", "Alimentation"), ("B", "Retour"), ("LB / RB", "Onglet")],
                         (_, Some(Modal::Profile { .. })) => &[("B", "Annuler"), ("A", "Jouer")],
                         (_, Some(_)) => &[("B", "Fermer"), ("A", "Valider")],
+                        _ if cfg!(windows) => {
+                            &[("Select", "Alimentation"), ("Start", "Réglages"), ("LB", "Son"), ("Y", "Discord"), ("X", "Détails"), ("A", "Jouer")]
+                        }
                         _ => &[("Select", "Alimentation"), ("Start", "Réglages"), ("Y", "Discord"), ("X", "Détails"), ("A", "Jouer")],
                     };
                     for (k, l) in hints {
@@ -820,6 +879,7 @@ impl App {
             Some(Modal::Details { idx, .. }) => (3, *idx),
             Some(Modal::Remap { .. }) => (4, 0),
             Some(Modal::Power { idx }) => (5, *idx),
+            Some(Modal::Audio { idx, .. }) => (6, *idx),
         };
         let place = Place { screen: (self.screen == Screen::Settings) as u8, window, index };
         let before = std::mem::replace(&mut self.place, place);
@@ -1091,6 +1151,41 @@ impl App {
                         }
                     });
                 }
+                Modal::Audio { idx, devices } => {
+                    ui.vertical_centered(|ui| {
+                        ui.label(RichText::new("Son et micro").font(bold(26.0)).color(LABEL));
+                        ui.label(RichText::new("Pour Discord, les jeux et toutes les apps").size(16.0).color(SECONDARY));
+                    });
+                    ui.add_space(18.0);
+                    ui.horizontal_top(|ui| {
+                        ui.spacing_mut().item_spacing.x = 28.0;
+                        for (title, kind) in [("SORTIE", Kind::Output), ("MICRO", Kind::Microphone)] {
+                            ui.vertical(|ui| {
+                                ui.set_width(400.0);
+                                ui.label(RichText::new(title).size(12.0).color(SECONDARY));
+                                ui.add_space(4.0);
+                                for (i, d) in devices.iter().enumerate().filter(|(_, d)| d.kind == kind) {
+                                    let tag = match (d.sounds, d.calls) {
+                                        (true, true) => "Partout",
+                                        (true, false) => "Jeux et apps",
+                                        (false, true) => "Discord",
+                                        (false, false) => "",
+                                    };
+                                    let r = choice_item(ui, &d.name, tag, i == *idx);
+                                    if r.hovered() && ui.input(|i| i.pointer.is_moving()) {
+                                        *idx = i;
+                                    }
+                                    if r.clicked() {
+                                        action = Some(i);
+                                    }
+                                }
+                                if !devices.iter().any(|d| d.kind == kind) {
+                                    ui.label(RichText::new("Aucun").size(16.0).color(SECONDARY));
+                                }
+                            });
+                        }
+                    });
+                }
                 Modal::Remap { key } => {
                     let label = SWITCH_BUTTONS.iter().find(|(k, _)| k == key).map(|(_, l)| *l).unwrap_or("");
                     ui.vertical_centered(|ui| {
@@ -1111,6 +1206,7 @@ impl App {
                 Modal::Profile { game, users, islands, .. } => self.pick_user(game, users, islands, i),
                 Modal::Details { game, name, cover, .. } => self.detail_action(game, i, name, cover),
                 Modal::Remap { .. } => None,
+                Modal::Audio { devices, .. } => self.pick_audio(i, devices),
                 Modal::Power { .. } => {
                     self.power_action(i);
                     None
@@ -1461,6 +1557,17 @@ mod tests {
             assert_eq!(n, cols, "{width}");
             assert!(w >= CARD_W && (w * n as f32 + GAP * (n - 1) as f32 - width).abs() < 0.1);
         }
+    }
+
+    #[test]
+    fn audio_lists() {
+        // 3 outputs then 2 microphones.
+        let go = |idx, nav| move_audio(idx, 3, 5, nav);
+        assert_eq!((go(0, Nav::Up), go(0, Nav::Down), go(2, Nav::Down)), (0, 1, 2));
+        assert_eq!((go(3, Nav::Up), go(3, Nav::Down), go(4, Nav::Down)), (3, 4, 4));
+        assert_eq!((go(0, Nav::Right), go(2, Nav::Right), go(4, Nav::Left), go(0, Nav::Left)), (3, 4, 1, 0));
+        // No microphone, or nothing else than microphones.
+        assert_eq!((move_audio(1, 2, 2, Nav::Right), move_audio(0, 0, 2, Nav::Left)), (1, 0));
     }
 
     #[test]

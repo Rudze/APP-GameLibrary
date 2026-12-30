@@ -3,6 +3,7 @@
 mod ambient;
 mod anim;
 mod app;
+mod audio;
 mod eglantine;
 mod fulldex;
 mod gamepad;

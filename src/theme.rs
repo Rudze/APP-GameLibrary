@@ -198,6 +198,36 @@ pub fn power_button(ui: &mut egui::Ui) -> Response {
     resp.on_hover_text("Alimentation")
 }
 
+/// Round button with a speaker.
+pub fn sound_button(ui: &mut egui::Ui) -> Response {
+    let (rect, resp) = ui.allocate_exact_size(Vec2::splat(36.0), Sense::click());
+    let c = rect.center();
+    let at = |x: f32, y: f32| Pos2::new(c.x + x, c.y + y);
+    ui.painter().circle_filled(c, 18.0, if resp.hovered() { SURFACE3 } else { SURFACE2 });
+    ui.painter().rect_filled(Rect::from_min_max(at(-9.0, -3.0), at(-5.0, 3.0)), 1.0, LABEL);
+    let cone = vec![at(-6.0, -3.0), at(-1.0, -7.5), at(-1.0, 7.5), at(-6.0, 3.0)];
+    ui.painter().add(egui::Shape::convex_polygon(cone, LABEL, Stroke::NONE));
+    for r in [4.5_f32, 8.5] {
+        let wave = (-10..=10).map(|i| (i as f32 * 4.5).to_radians()).map(|a| at(a.cos() * r, a.sin() * r)).collect();
+        ui.painter().add(egui::Shape::line(wave, Stroke::new(1.8_f32, LABEL)));
+    }
+    resp.on_hover_text("Son et micro")
+}
+
+/// Entry of a list of choices: `tag` on the right says what uses it.
+pub fn choice_item(ui: &mut egui::Ui, text: &str, tag: &str, focused: bool) -> Response {
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(400.0, 46.0), Sense::click());
+    let (fill, color) = if focused { (LABEL, Color32::BLACK) } else if resp.hovered() { (SURFACE3, LABEL) } else { (SURFACE2, LABEL) };
+    ui.painter().rect_filled(rect, 23.0, fill);
+    let tag = ui.painter().layout_no_wrap(tag.to_string(), bold(13.0), Color32::PLACEHOLDER);
+    let mut job = egui::text::LayoutJob::simple_singleline(text.to_string(), bold(15.0), Color32::PLACEHOLDER);
+    job.wrap = egui::text::TextWrapping::truncate_at_width(rect.width() - 52.0 - tag.size().x);
+    let name = ui.painter().layout_job(job);
+    ui.painter().galley(Pos2::new(rect.left() + 20.0, rect.center().y - name.size().y / 2.0), name, color);
+    ui.painter().galley(Pos2::new(rect.right() - 20.0 - tag.size().x, rect.center().y - tag.size().y / 2.0), tag, color);
+    resp
+}
+
 /// Full-width menu entry: white when focused.
 pub fn menu_item(ui: &mut egui::Ui, text: &str, focused: bool) -> Response {
     let galley = ui.painter().layout_no_wrap(text.to_string(), bold(16.0), Color32::PLACEHOLDER);

@@ -38,6 +38,7 @@ It is written in **Rust** with **egui** and **SDL3**, in an **Apple-style black*
 * ✅ **Lichii** (another fork of Eden, delivered with its games): same profiles and controller setup, its `games` folder is found even after moving it
 * ✅ **FullDex** (Pokémon games of the GBA, DS and 3DS in widescreen): its `roms` folder, each game starts directly
 * ✅ **Discord button** on the games page (Y on the controller)
+* ✅ **Sound button** (LB on the controller, Windows only): pick the speakers and the microphone of every app at once, Discord included
 * ✅ **"Who's playing?"**: Eglantine user profiles are read from the emulator, the game starts with the chosen one (`-u`)
 * ✅ **Animal Crossing: one island per user**: pick the island before playing, with safety copies
 * ✅ **Controller setup in the app**: remap the Switch buttons, the config is written to the emulator (`qt-config.ini`) before each game, one player per connected controller
@@ -69,6 +70,7 @@ APP-GameLibrary/
 │   ├── riot.rs       # Riot games search and launch
 │   ├── launcher.rs   # Starts Steam, Riot, emulator and other games, opens Discord
 │   ├── islands.rs    # Animal Crossing: one island per user
+│   ├── audio.rs      # Sound output and microphone of the computer (Windows)
 │   ├── sound.rs      # Navigation sounds
 │   ├── system.rs     # Power actions, start at login, wake / unlock detection
 │   └── gamepad.rs    # Controllers through SDL3
@@ -103,7 +105,7 @@ cd APP-GameLibrary
 cargo run --release   # Windows / Linux
 ```
 
-Controls: **A** play, **B** back, **X** details, **Y** Discord, **Start** settings, **Select** power menu, **F11** fullscreen.
+Controls: **A** play, **B** back, **X** details, **Y** Discord, **LB** sound and microphone, **Start** settings, **Select** power menu, **F11** fullscreen.
 
 ---
 
