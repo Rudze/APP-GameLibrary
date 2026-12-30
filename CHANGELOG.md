@@ -1,3 +1,9 @@
+## [1.0.16](https://github.com/Rudze/APP-GameLibrary/compare/v1.0.15...v1.0.16) (2026-12-30)
+
+### Bug Fixes
+
+* add the FullDex emulator ([451e798](https://github.com/Rudze/APP-GameLibrary/commit/451e798a1813e4d07812d07add67e627da13b005))
+
 ## [1.0.15](https://github.com/Rudze/APP-GameLibrary/compare/v1.0.14...v1.0.15) (2026-12-30)
 
 ### Bug Fixes
