@@ -1,3 +1,9 @@
+## [1.0.15](https://github.com/Rudze/APP-GameLibrary/compare/v1.0.14...v1.0.15) (2026-12-30)
+
+### Bug Fixes
+
+* add the Lichii emulator and a Discord button ([cb2e9bc](https://github.com/Rudze/APP-GameLibrary/commit/cb2e9bcc8c61342d19acf8b73c984ac8bab2f81a))
+
 ## [1.0.14](https://github.com/Rudze/APP-GameLibrary/compare/v1.0.13...v1.0.14) (2026-12-30)
 
 ### Bug Fixes
