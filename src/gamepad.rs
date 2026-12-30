@@ -2,6 +2,7 @@
 //! remapping, and the exact controller ids / bindings Eglantine expects in its config.
 
 use crate::model::{Controls, PadInput};
+use crate::sound::{Player, Sound};
 use sdl3_sys::everything::*;
 use std::collections::HashMap;
 use std::ffi::{c_char, CStr};
@@ -42,6 +43,7 @@ struct Shared {
 pub struct Pad {
     shared: Arc<Mutex<Shared>>,
     requests: mpsc::Sender<Request>,
+    sounds: mpsc::Sender<Sound>,
 }
 
 impl Pad {
@@ -49,12 +51,14 @@ impl Pad {
     pub fn new(raw_input: bool) -> Self {
         let shared = Arc::new(Mutex::new(Shared::default()));
         let (tx, rx) = mpsc::channel::<Request>();
+        let (sounds, to_play) = mpsc::channel::<Sound>();
         let state = shared.clone();
         std::thread::spawn(move || {
             let mut w = Worker::new(raw_input);
             if !w.ready {
                 return;
             }
+            let mut player = Player::default();
             loop {
                 let navs = w.poll();
                 if let Ok(mut s) = state.lock() {
@@ -73,10 +77,19 @@ impl Pad {
                         Err(mpsc::TryRecvError::Disconnected) => return,
                     }
                 }
+                // Only the last one if several are waiting.
+                match to_play.try_iter().last() {
+                    Some(sound) => player.play(sound),
+                    None => player.close_if_idle(),
+                }
                 std::thread::sleep(Duration::from_millis(8));
             }
         });
-        Self { shared, requests: tx }
+        Self { shared, requests: tx, sounds }
+    }
+
+    pub fn play(&self, sound: Sound) {
+        let _ = self.sounds.send(sound);
     }
 
     pub fn available(&self) -> bool {

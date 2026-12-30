@@ -90,7 +90,7 @@ jobs:
       - name: System packages
         run: |
           sudo apt-get update
-          sudo apt-get install -y libgtk-3-dev libxkbcommon-dev libudev-dev libgl1-mesa-dev libfuse2 file
+          sudo apt-get install -y libgtk-3-dev libxkbcommon-dev libudev-dev libasound2-dev libpulse-dev libgl1-mesa-dev libfuse2 file
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - run: cargo build --release --locked

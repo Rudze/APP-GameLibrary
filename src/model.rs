@@ -199,11 +199,13 @@ pub struct Settings {
     /// Start with the computer and come back fullscreen on the games page after sleep / unlock.
     #[serde(default)]
     pub return_home: bool,
+    #[serde(default = "yes")]
+    pub sounds: bool,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { start_fullscreen: false, return_home: false }
+        Self { start_fullscreen: false, return_home: false, sounds: true }
     }
 }
 

@@ -22,7 +22,7 @@ aes = "0.8"
 [dev-dependencies]
 png = "0.18.1"
 
-# Only controllers are used: without this, SDL wants every X11 / Wayland / audio development file.
+# Only controllers and sounds are used: without this, SDL wants every X11 / Wayland development file.
 [target.'cfg(target_os = "linux")'.dependencies]
 sdl3-sys = { version = "0.7.4", features = [
     "sdl-unix-console-build",
@@ -30,7 +30,6 @@ sdl3-sys = { version = "0.7.4", features = [
     "no-sdl-render",
     "no-sdl-gpu",
     "no-sdl-camera",
-    "no-sdl-audio",
     "no-sdl-dialog",
     "no-sdl-tray",
 ] }

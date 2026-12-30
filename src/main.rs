@@ -1,5 +1,6 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
+mod ambient;
 mod anim;
 mod app;
 mod eglantine;
@@ -10,6 +11,7 @@ mod model;
 mod nca;
 mod riot;
 mod scan;
+mod sound;
 mod system;
 mod theme;
 

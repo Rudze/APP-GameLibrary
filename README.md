@@ -42,6 +42,7 @@ It is written in **Rust** with **egui** and **SDL3**, in an **Apple-style black*
 * ✅ **Power menu** (Select button): sleep, restart, shut down, like in Steam Big Picture
 * ✅ **Console mode** (off by default): starts with the computer and comes back fullscreen on the games page after sleep or unlock
 * ✅ **Steam** and **Riot** games, and **any app** added by hand
+* ✅ **Navigation sounds**, made by the app, can be turned off in the settings
 * ✅ **Animated covers**: GIF, WebP and APNG, paused while a game is in front
 * ✅ **Search on demand**: games are only looked for when you press the button in the settings
 
@@ -56,6 +57,7 @@ APP-GameLibrary/
 │   ├── app.rs        # UI: games page, profile picker, settings
 │   ├── theme.rs      # Apple-style black theme
 │   ├── model.rs      # Games, controller layout, JSON storage
+│   ├── ambient.rs    # Blurred background of the games page
 │   ├── anim.rs       # Animated covers
 │   ├── eglantine.rs  # Eglantine folders, profiles and controller config
 │   ├── scan.rs       # Steam and Eglantine games search
@@ -63,6 +65,7 @@ APP-GameLibrary/
 │   ├── riot.rs       # Riot games search and launch
 │   ├── launcher.rs   # Starts Steam, Riot, Eglantine and other games
 │   ├── islands.rs    # Animal Crossing: one island per user
+│   ├── sound.rs      # Navigation sounds
 │   ├── system.rs     # Power actions, start at login, wake / unlock detection
 │   └── gamepad.rs    # Controllers through SDL3
 ├── assets/           # App icon

@@ -1,3 +1,4 @@
+use crate::ambient::Ambient;
 use crate::anim;
 use crate::eglantine;
 use crate::gamepad::{Nav, Pad};
@@ -5,6 +6,7 @@ use crate::islands::{self, Islands};
 use crate::launcher;
 use crate::model::{default_map, now, to_uri, Game, Library, Source, SWITCH_BUTTONS};
 use crate::{riot, scan};
+use crate::sound::{self, Place, Sound};
 use crate::system::{self, Power};
 use crate::theme::*;
 use eframe::egui::{
@@ -16,8 +18,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+/// Smallest card. They grow with the window, see `card_width`.
 const CARD_W: f32 = 176.0;
-const CARD_H: f32 = 264.0;
 const GAP: f32 = 30.0;
 const SIDE: f32 = 44.0;
 
@@ -121,6 +123,10 @@ pub struct App {
     quit: bool,
     ctx: egui::Context,
     gate: PadGate,
+    ambient: Ambient,
+    /// For the sounds: what was selected in the last frame.
+    place: Place,
+    launched: bool,
 }
 
 /// Decides if the controller is for the library, or for the game in front of it.
@@ -174,6 +180,9 @@ impl App {
             quit: false,
             ctx: cc.egui_ctx.clone(),
             gate: PadGate::default(),
+            ambient: Ambient::default(),
+            place: Place::default(),
+            launched: false,
         };
         // Debug views for screenshots (see debug_screenshot).
         match std::env::var("GAMELIB_DEBUG_VIEW").as_deref() {
@@ -329,6 +338,7 @@ impl App {
                     system::focus_game(pid);
                 }
                 self.gate.launched = Some(Instant::now());
+                self.launched = true;
                 self.lib.games[gi].last_played = Some(now());
                 if let Some((_, name)) = &user {
                     self.lib.eglantine.last_profile = Some(name.clone());
@@ -597,6 +607,10 @@ impl eframe::App for App {
         // Keep polling the controller even without mouse activity.
         ctx.request_repaint_after(Duration::from_millis(33));
 
+        if self.screen == Screen::Library {
+            let game = self.visible().get(self.selected).map(|&gi| &self.lib.games[gi]);
+            self.ambient.paint(ctx, &ctx.layer_painter(egui::LayerId::background()), ctx.screen_rect(), game);
+        }
         self.top_bar(ctx);
         if self.pad.available() {
             self.bottom_bar(ctx);
@@ -607,6 +621,7 @@ impl eframe::App for App {
         }
         self.modal_ui(ctx);
         self.toast(ctx);
+        self.sounds(ctx);
         if self.quit {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
@@ -643,6 +658,26 @@ pub const WINDOW_SIZE: [f32; 2] = [1280.0, 800.0];
 
 const COVER_FILES: &[&str] = &["png", "apng", "jpg", "jpeg", "webp", "gif"];
 
+/// Number of cards in a row and their width: the row is always full, with larger cards on large screens.
+fn card_width(avail: f32) -> (usize, f32) {
+    let wanted = (avail * 0.125).clamp(CARD_W, 300.0);
+    let cols = (((avail + GAP) / (wanted + GAP)) as usize).max(1);
+    (cols, (avail - GAP * (cols - 1) as f32) / cols as f32)
+}
+
+fn last_played(time: Option<u64>, now: u64) -> String {
+    let Some(time) = time else { return "Jamais lancé".into() };
+    let minutes = now.saturating_sub(time) / 60;
+    match (minutes, minutes / 60, minutes / 1440) {
+        (0, ..) => "Lancé à l'instant".into(),
+        (m, 0, _) => format!("Lancé il y a {m} min"),
+        (_, h, 0) => format!("Lancé il y a {h} h"),
+        (_, _, 1) => "Lancé hier".into(),
+        (_, _, d @ 2..=59) => format!("Lancé il y a {d} jours"),
+        (_, _, d) => format!("Lancé il y a {} mois", d / 30),
+    }
+}
+
 fn load(ui: &egui::Ui, uris: &[String]) -> Option<egui::load::SizedTexture> {
     for uri in uris {
         match ui.ctx().try_load_texture(uri, TextureOptions::LINEAR, SizeHint::default()) {
@@ -676,7 +711,7 @@ impl App {
         // On macOS the title bar is transparent: leave room for the window buttons.
         let left = if cfg!(target_os = "macos") && !self.fullscreen { 78.0 } else { 0.0 };
         egui::TopBottomPanel::top("top")
-            .frame(egui::Frame::none().fill(BG).inner_margin(Margin { left: SIDE + left, right: SIDE, top: 22.0, bottom: 10.0 }))
+            .frame(egui::Frame::none().fill(self.page_fill()).inner_margin(Margin { left: SIDE + left, right: SIDE, top: 22.0, bottom: 10.0 }))
             .show_separator_line(false)
             .show(ctx, |ui| {
                 let drag = ui.interact(ui.max_rect(), ui.id().with("drag"), Sense::click_and_drag());
@@ -684,8 +719,11 @@ impl App {
                     ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
                 }
                 ui.horizontal(|ui| {
-                    let title = if self.screen == Screen::Library { "Jeux" } else { "Réglages" };
-                    ui.label(RichText::new(title).font(bold(28.0)).color(LABEL));
+                    if self.screen == Screen::Library {
+                        ui.label(RichText::new("Jeux").font(bold(18.0)).color(Color32::from_white_alpha(170)));
+                    } else {
+                        ui.label(RichText::new("Réglages").font(bold(28.0)).color(LABEL));
+                    }
                     ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
                         if self.screen == Screen::Library {
                             if power_button(ui).clicked() {
@@ -704,7 +742,7 @@ impl App {
 
     fn bottom_bar(&mut self, ctx: &egui::Context) {
         egui::TopBottomPanel::bottom("bottom")
-            .frame(egui::Frame::none().fill(BG).inner_margin(Margin::symmetric(SIDE, 14.0)))
+            .frame(egui::Frame::none().fill(self.page_fill()).inner_margin(Margin::symmetric(SIDE, 14.0)))
             .show_separator_line(false)
             .show(ctx, |ui| {
                 ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
@@ -725,12 +763,53 @@ impl App {
             });
     }
 
+    /// The games page shows its background through the bars.
+    fn page_fill(&self) -> Color32 {
+        if self.screen == Screen::Library { Color32::TRANSPARENT } else { BG }
+    }
+
+    /// Name of the selected game, above the grid.
+    fn hero(&self, ui: &mut egui::Ui, gi: usize) {
+        let game = &self.lib.games[gi];
+        let source = match game.source {
+            Source::Steam { .. } => "Steam",
+            Source::Riot { .. } => "Riot Games",
+            Source::Eglantine { .. } => "Eglantine",
+            Source::Manual { .. } => "Application",
+        };
+        egui::Frame::none().inner_margin(Margin { left: SIDE, right: SIDE, top: 10.0, bottom: 4.0 }).show(ui, |ui| {
+            ui.spacing_mut().item_spacing.y = 4.0;
+            ui.add(egui::Label::new(RichText::new(&game.name).font(bold(40.0)).color(LABEL)).truncate().selectable(false));
+            let text = format!("{source}  ·  {}", last_played(game.last_played, now()));
+            ui.add(egui::Label::new(RichText::new(text).size(16.0).color(Color32::from_white_alpha(170))).selectable(false));
+        });
+    }
+
+    /// Plays the sound of what changed on screen since the last frame.
+    fn sounds(&mut self, ctx: &egui::Context) {
+        let (window, index) = match &self.modal {
+            None if self.screen == Screen::Settings => (0, self.tab as usize),
+            None => (0, self.selected),
+            Some(Modal::Profile { idx, islands, .. }) => (1 + islands.is_some() as u8, *idx),
+            Some(Modal::Details { idx, .. }) => (3, *idx),
+            Some(Modal::Remap { .. }) => (4, 0),
+            Some(Modal::Power { idx }) => (5, *idx),
+        };
+        let place = Place { screen: (self.screen == Screen::Settings) as u8, window, index };
+        let before = std::mem::replace(&mut self.place, place);
+        let launched = std::mem::take(&mut self.launched);
+        let sound = if launched { Some(Sound::Launch) } else { sound::between(before, place) };
+        if let Some(sound) = sound.filter(|_| self.lib.settings.sounds && ctx.input(|i| i.focused)) {
+            self.pad.play(sound);
+        }
+    }
+
     fn library_ui(&mut self, ctx: &egui::Context) {
         let vis = self.visible();
         if self.selected >= vis.len() {
             self.selected = vis.len().saturating_sub(1);
         }
-        egui::CentralPanel::default().frame(egui::Frame::none().fill(BG)).show(ctx, |ui| {
+        egui::CentralPanel::default().frame(egui::Frame::none()).show(ctx, |ui| {
             if vis.is_empty() {
                 ui.add_space(ui.available_height() * 0.32);
                 ui.vertical_centered(|ui| {
@@ -745,6 +824,7 @@ impl App {
                 });
                 return;
             }
+            self.hero(ui, vis[self.selected]);
             self.grid(ui, &vis);
         });
     }
@@ -753,7 +833,9 @@ impl App {
         egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
             egui::Frame::none().inner_margin(Margin { left: SIDE, right: SIDE, top: 24.0, bottom: 30.0 }).show(ui, |ui| {
                 let avail = ui.available_width();
-                self.cols = (((avail + GAP) / (CARD_W + GAP)) as usize).max(1);
+                let width;
+                (self.cols, width) = card_width(avail);
+                let size = Vec2::new(width, width * 1.5);
                 let moved = ui.input(|i| i.pointer.delta() != Vec2::ZERO);
                 let mut focused: Option<(Rect, usize, f32)> = None;
                 let mut double = None;
@@ -763,10 +845,10 @@ impl App {
                         ui.spacing_mut().item_spacing.x = GAP;
                         for (c, &gi) in chunk.iter().enumerate() {
                             let pos = row * self.cols + c;
-                            let (rect, resp) = ui.allocate_exact_size(Vec2::new(CARD_W, CARD_H + 34.0), Sense::click());
+                            let (rect, resp) = ui.allocate_exact_size(size + Vec2::new(0.0, 34.0), Sense::click());
                             let sel = pos == self.selected;
                             let t = ui.ctx().animate_bool_with_time(egui::Id::new(("focus", &self.lib.games[gi].id)), sel, 0.16);
-                            let card = Rect::from_min_size(rect.min, Vec2::new(CARD_W, CARD_H));
+                            let card = Rect::from_min_size(rect.min, size);
                             if sel {
                                 focused = Some((card, gi, t));
                             } else {
@@ -822,13 +904,19 @@ impl App {
             ui.painter().add(glow.as_shape(scaled, r));
         }
         paint_cover(ui, scaled, game, r);
-        if t > 0.0 {
-            ui.painter().rect_stroke(scaled, r, Stroke::new(1.5_f32, Color32::from_white_alpha((150.0 * t) as u8)));
+        if t < 1.0 {
+            // The other games step back a little.
+            ui.painter().rect_filled(scaled, r, Color32::from_black_alpha((70.0 * (1.0 - t)) as u8));
         }
-        let label_y = card.bottom() + 12.0 + 10.0 * t;
-        let label = Rect::from_min_size(Pos2::new(card.left(), label_y), Vec2::new(CARD_W, 20.0));
-        let color = if t > 0.5 { LABEL } else { SECONDARY };
-        ui.painter_at(label).text(label.left_center(), Align2::LEFT_CENTER, &game.name, FontId::proportional(14.0), color);
+        if t > 0.0 {
+            ui.painter().rect_stroke(scaled.expand(4.0 * t), r + 4.0, Stroke::new(3.0_f32, Color32::from_white_alpha((235.0 * t) as u8)));
+        }
+        let label_y = card.bottom() + 12.0 + (card.height() * 0.045 + 2.0) * t;
+        let color = if t > 0.5 { LABEL } else { Color32::from_white_alpha(150) };
+        let mut text = egui::text::LayoutJob::simple_singleline(game.name.clone(), FontId::proportional(14.0), color);
+        text.wrap = egui::text::TextWrapping::truncate_at_width(card.width());
+        let galley = ui.painter().layout_job(text);
+        ui.painter().galley(Pos2::new(card.left(), label_y), galley, color);
     }
 
     fn modal_ui(&mut self, ctx: &egui::Context) {
@@ -1225,6 +1313,8 @@ impl App {
             if r.changed() {
                 autostart = Some(self.lib.settings.return_home);
             }
+            separator(ui);
+            ui.checkbox(&mut self.lib.settings.sounds, "Sons de navigation");
         });
         if let Some(on) = autostart {
             match system::set_autostart(on) {
@@ -1318,6 +1408,27 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn full_rows() {
+        for (width, cols) in [(400.0, 2), (1192.0, 5), (1832.0, 7), (3352.0, 10)] {
+            let (n, w) = card_width(width);
+            assert_eq!(n, cols, "{width}");
+            assert!(w >= CARD_W && (w * n as f32 + GAP * (n - 1) as f32 - width).abs() < 0.1);
+        }
+    }
+
+    #[test]
+    fn last_played_text() {
+        let day = 86_400;
+        let at = |ago: u64| last_played(Some(100 * day - ago), 100 * day);
+        assert_eq!(last_played(None, 5), "Jamais lancé");
+        assert_eq!(at(5), "Lancé à l'instant");
+        assert_eq!(at(3 * 3600), "Lancé il y a 3 h");
+        assert_eq!(at(day), "Lancé hier");
+        assert_eq!(at(10 * day), "Lancé il y a 10 jours");
+        assert_eq!(at(90 * day), "Lancé il y a 3 mois");
+    }
 
     #[test]
     fn controller_goes_to_the_game() {
