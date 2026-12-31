@@ -41,7 +41,7 @@ It is written in **Rust** with **egui** and **SDL3**, in an **Apple-style black*
 * ✅ **Sound button** (LB on the controller, Windows only): pick the speakers and the microphone of every app at once, Discord included
 * ✅ **"Who's playing?"**: Eglantine user profiles are read from the emulator, the game starts with the chosen one (`-u`)
 * ✅ **Animal Crossing: one island per user**: pick the island before playing, with safety copies
-* ✅ **Controller setup in the app**: remap the Switch buttons, the config is written to the emulator (`qt-config.ini`) before each game, one player per connected controller
+* ✅ **Controller setup in the app**: remap the Switch buttons, the config is written to the emulator (`qt-config.ini`) before each game, one player per connected controller (the one that starts the game is player 1)
 * ✅ **Controller hints** shown only when a controller is plugged in
 * ✅ **Power menu** (Select button): sleep, restart, shut down, like in Steam Big Picture
 * ✅ **Console mode** (off by default): starts with the computer and comes back fullscreen on the games page after sleep or unlock

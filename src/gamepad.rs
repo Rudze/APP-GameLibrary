@@ -128,6 +128,8 @@ struct Worker {
     ready: bool,
     /// Open controllers, in connection order (player 1, 2…).
     controllers: Vec<*mut SDL_Gamepad>,
+    /// Controller used last: player 1 in Eglantine.
+    active: Option<SDL_JoystickID>,
     stick: (i8, i8),
     triggers: [bool; 2],
     /// Last button / trigger pressed, for remapping.
@@ -153,7 +155,7 @@ impl Worker {
         }
         // SAFETY: SDL is only used from this thread.
         let ready = unsafe { SDL_Init(SDL_INIT_GAMEPAD) };
-        Self { ready, controllers: Vec::new(), stick: (0, 0), triggers: [false; 2], last_input: None }
+        Self { ready, controllers: Vec::new(), active: None, stick: (0, 0), triggers: [false; 2], last_input: None }
     }
 
     fn names(&self) -> Vec<String> {
@@ -185,6 +187,7 @@ impl Worker {
                     });
                 }
                 SDL_EVENT_GAMEPAD_BUTTON_DOWN => {
+                    self.active = Some(unsafe { ev.gbutton.which });
                     let button = SDL_GamepadButton(unsafe { ev.gbutton.button } as _);
                     self.last_input = Some(PadInput::Button(unsafe { text(SDL_GetGamepadStringForButton(button)) }));
                     out.push(match button {
@@ -206,6 +209,9 @@ impl Worker {
                 SDL_EVENT_GAMEPAD_AXIS_MOTION => {
                     let (axis, value) = unsafe { (SDL_GamepadAxis(ev.gaxis.axis as _), ev.gaxis.value) };
                     let v = value as f32 / 32767.0;
+                    if v.abs() > 0.6 {
+                        self.active = Some(unsafe { ev.gaxis.which });
+                    }
                     match axis {
                         SDL_GAMEPAD_AXIS_LEFTX => {
                             let s = step(self.stick.0, v);
@@ -241,17 +247,22 @@ impl Worker {
         out
     }
 
-    /// `[Controls]` values for Eglantine: one list per connected controller (player 1, 2…), then
-    /// the other players set as disconnected. Empty without any controller.
+    /// `[Controls]` values for Eglantine: one list per connected controller, the one used last
+    /// first (player 1), then the other players set as disconnected. Empty without any controller.
     fn eglantine_players(&self, controls: &Controls) -> Players {
-        let mut ports: HashMap<String, usize> = HashMap::new();
-        let mut players = Vec::new();
-        for (i, &raw) in self.controllers.iter().enumerate().take(MAX_PLAYERS) {
-            // SAFETY: the controller is open.
-            let (guid, binds) = unsafe { (guid_of(raw), bindings(raw)) };
-            let port = *ports.entry(guid.clone()).and_modify(|p| *p += 1).or_insert(0);
-            players.push(player_values(i, &format!("engine:sdl,port:{port},guid:{guid}"), &binds, controls));
-        }
+        // SAFETY: the controllers are open.
+        let guids: Vec<String> = self.controllers.iter().map(|&c| unsafe { guid_of(c) }).collect();
+        let active = self.controllers.iter().position(|&c| Some(unsafe { SDL_GetGamepadID(c) }) == self.active);
+        let mut players: Vec<_> = player_order(&guids, active)
+            .into_iter()
+            .take(MAX_PLAYERS)
+            .enumerate()
+            .map(|(player, (i, port))| {
+                // SAFETY: the controller is open.
+                let binds = unsafe { bindings(self.controllers[i]) };
+                player_values(player, &format!("engine:sdl,port:{port},guid:{}", guids[i]), &binds, controls)
+            })
+            .collect();
         if !players.is_empty() {
             for i in players.len()..MAX_PLAYERS {
                 players.push(vec![(format!("player_{i}_connected"), "false".to_string())]);
@@ -259,6 +270,22 @@ impl Worker {
         }
         players
     }
+}
+
+/// Players in order, as (controller index, Eglantine port): `active` first, then connection order.
+/// The port counts the controllers of the same model in connection order, whoever plays with them.
+fn player_order(guids: &[String], active: Option<usize>) -> Vec<(usize, usize)> {
+    let mut ports: HashMap<&str, usize> = HashMap::new();
+    let mut order = Vec::new();
+    for (i, guid) in guids.iter().enumerate() {
+        let port = ports.entry(guid).or_default();
+        order.push((i, *port));
+        *port += 1;
+    }
+    if let Some(i) = active.filter(|&i| i < order.len()) {
+        order[..=i].rotate_right(1);
+    }
+    order
 }
 
 /// Stick direction with hysteresis so one push = one move.
@@ -370,6 +397,16 @@ fn button_param(base: &str, input: RawInput) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn active_controller_is_player_one() {
+        let guids = ["remote", "xbox", "xbox"].map(String::from);
+        assert_eq!(player_order(&guids, None), [(0, 0), (1, 0), (2, 1)]);
+        assert_eq!(player_order(&guids, Some(0)), [(0, 0), (1, 0), (2, 1)]);
+        assert_eq!(player_order(&guids, Some(2)), [(2, 1), (0, 0), (1, 0)]);
+        assert_eq!(player_order(&guids, Some(9)), [(0, 0), (1, 0), (2, 1)]);
+        assert!(player_order(&[], None).is_empty());
+    }
 
     #[test]
     fn xbox_player() {
