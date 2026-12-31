@@ -1,3 +1,9 @@
+## [1.0.18](https://github.com/Rudze/APP-GameLibrary/compare/v1.0.17...v1.0.18) (2026-12-31)
+
+### Bug Fixes
+
+* make the controller that starts the game player 1 ([eb4a86c](https://github.com/Rudze/APP-GameLibrary/commit/eb4a86c3a44788953dd686a52330af29f31c58a0))
+
 ## [1.0.17](https://github.com/Rudze/APP-GameLibrary/compare/v1.0.16...v1.0.17) (2026-12-30)
 
 ### Bug Fixes
